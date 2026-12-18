@@ -38,11 +38,11 @@ function validateEnv() {
 function getAllowedOrigins() {
     const defaults = process.env.NODE_ENV === 'production'
         ? ['https://erp-cell.ionode.cloud']
-        : ['http://localhost:5173', 'http://127.0.0.1:5173'];
+        : ['https://erp-cell.ionode.cloud', 'http://localhost:5173', 'http://127.0.0.1:5173'];
 
     const extra = (process.env.CORS_ORIGINS || '')
         .split(',')
-        .map(s => s.trim())
+        .map(s => s.trim().replace(/\/+$/, ''))
         .filter(Boolean);
 
     return new Set([...defaults, ...extra]);
@@ -79,7 +79,7 @@ function createApp() {
     }));
 
     // Strict CORS allowlist
-    app.use(cors({
+    const corsOptions = {
         origin: (origin, callback) => {
             if (!origin || allowedOrigins.has(origin)) {
                 return callback(null, true);
@@ -91,8 +91,11 @@ function createApp() {
         credentials: true,
         methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
         allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token'],
+        optionsSuccessStatus: 200,
         maxAge: 600
-    }));
+    };
+    app.use(cors(corsOptions));
+    app.options('*', cors(corsOptions));
 
     // Cookies & bounded body parsers
     app.use(cookieParser());

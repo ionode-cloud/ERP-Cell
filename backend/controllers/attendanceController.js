@@ -141,7 +141,7 @@ const getStudentAttendance = async (req, res) => {
 const getMyAttendance = async (req, res) => {
     try {
         const student = await Student.findOne({ userId: req.user._id });
-        if (!student) return res.status(404).json({ success: false, message: 'Student not found' });
+        if (!student || student.isActive === false) return res.status(404).json({ success: false, message: 'Student not found' });
 
         const records = await Attendance.find({ student: student._id }).sort({ date: -1 });
         res.json({ success: true, data: buildAttendanceSummary(records) });

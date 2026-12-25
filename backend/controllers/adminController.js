@@ -1,4 +1,6 @@
 const User = require('../models/User');
+const Student = require('../models/Student');
+const Teacher = require('../models/Teacher');
 const RefreshToken = require('../models/RefreshToken');
 const {
     escapeRegex,
@@ -71,7 +73,7 @@ const createAdmin = async (req, res) => {
             }
             plainPassword = password;
         } else {
-            plainPassword = generateStrongPassword();
+            plainPassword = generateStrongPassword(name);
         }
 
         const admin = await User.create({
@@ -117,7 +119,7 @@ const resetAdminCredentials = async (req, res) => {
             }
             newPassword = password;
         } else {
-            newPassword = generateStrongPassword();
+            newPassword = generateStrongPassword(admin.name);
         }
 
         admin.password = newPassword;
@@ -217,10 +219,161 @@ const deleteAdmin = async (req, res) => {
     }
 };
 
+// @desc  Get all registered users (admin, teacher, student) for password management (never exposes password hashes)
+// @route GET /api/admins/users
+const getAllUsers = async (req, res) => {
+    try {
+        const { search, role } = req.query;
+        const query = {};
+
+        if (role && ['admin', 'teacher', 'student'].includes(String(role).toLowerCase())) {
+            query.role = String(role).toLowerCase();
+        }
+        if (typeof search === 'string' && search.trim()) {
+            const safe = escapeRegex(search.trim());
+            query.$or = [
+                { name: { $regex: safe, $options: 'i' } },
+                { loginId: { $regex: safe, $options: 'i' } }
+            ];
+        }
+
+        const users = await User.find(query)
+            .select('-password')
+            .sort({ createdAt: -1 });
+
+        const [students, teachers] = await Promise.all([
+            Student.find({ isActive: { $ne: false } }).populate('branch', 'name code'),
+            Teacher.find({ isActive: { $ne: false } }).populate('branch', 'name code')
+        ]);
+
+        const branchByUserId = new Map();
+        for (const s of students) {
+            if (s.userId) branchByUserId.set(String(s.userId), s.branch || null);
+        }
+        for (const t of teachers) {
+            if (t.userId) branchByUserId.set(String(t.userId), t.branch || null);
+        }
+
+        const data = users.map((u) => ({
+            _id: u._id,
+            name: u.name,
+            loginId: u.loginId,
+            role: u.role,
+            branch: branchByUserId.get(String(u._id)) || null,
+            isActive: u.isActive !== false,
+            mfaEnabled: Boolean(u.mfaEnabled),
+            createdAt: u.createdAt,
+            updatedAt: u.updatedAt
+        }));
+
+        res.json({ success: true, data });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Failed to retrieve user accounts' });
+    }
+};
+
+// @desc  Reset or generate a new strong password for any user (admin, teacher, student)
+// @route POST /api/admins/users/:id/reset-password
+const resetUserPassword = async (req, res) => {
+    try {
+        if (!isValidObjectId(req.params.id)) {
+            return res.status(400).json({ success: false, message: 'Invalid user ID' });
+        }
+
+        const targetUser = await User.findById(req.params.id);
+        if (!targetUser) {
+            return res.status(404).json({ success: false, message: 'User account not found' });
+        }
+
+        const { password } = req.body || {};
+        let newPassword;
+        if (password !== undefined && password !== '') {
+            const pwErr = validateStrongPassword(password);
+            if (pwErr) {
+                return res.status(400).json({ success: false, message: pwErr });
+            }
+            newPassword = password;
+        } else {
+            newPassword = generateStrongPassword(targetUser.name);
+        }
+
+        targetUser.password = newPassword;
+        targetUser.failedLoginAttempts = 0;
+        targetUser.lockUntil = null;
+        targetUser.tokenVersion = (targetUser.tokenVersion ?? 0) + 1;
+        await targetUser.save();
+
+        await RefreshToken.updateMany(
+            { user: targetUser._id, revokedAt: null },
+            { revokedAt: new Date() }
+        );
+
+        res.json({
+            success: true,
+            message: `Password reset for ${targetUser.loginId}. All active sessions have been revoked.`,
+            credentials: {
+                userId: targetUser._id,
+                name: targetUser.name,
+                loginId: targetUser.loginId,
+                role: targetUser.role,
+                password: newPassword
+            }
+        });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Failed to reset user password' });
+    }
+};
+
+// @desc  Delete a user account from Admin Console (admin, teacher, or student)
+// @route DELETE /api/admins/users/:id
+const deleteUser = async (req, res) => {
+    try {
+        if (!isValidObjectId(req.params.id)) {
+            return res.status(400).json({ success: false, message: 'Invalid user ID' });
+        }
+        if (String(req.params.id) === String(req.user._id)) {
+            return res.status(400).json({ success: false, message: 'You cannot delete your own active account' });
+        }
+
+        const targetUser = await User.findById(req.params.id);
+        if (!targetUser) {
+            return res.status(404).json({ success: false, message: 'User account not found' });
+        }
+
+        if (targetUser.role === 'admin' && targetUser.isActive) {
+            const activeAdmins = await User.countDocuments({ role: 'admin', isActive: true });
+            if (activeAdmins <= 1) {
+                return res.status(400).json({ success: false, message: 'Cannot delete the last active admin account' });
+            }
+        }
+
+        await RefreshToken.updateMany(
+            { user: targetUser._id, revokedAt: null },
+            { revokedAt: new Date() }
+        );
+
+        if (targetUser.role === 'student') {
+            await Student.updateMany({ userId: targetUser._id }, { isActive: false, userId: null });
+        } else if (targetUser.role === 'teacher') {
+            await Teacher.updateMany({ userId: targetUser._id }, { isActive: false, userId: null });
+        }
+
+        await User.deleteOne({ _id: targetUser._id });
+
+        const roleLabel = targetUser.role.charAt(0).toUpperCase() + targetUser.role.slice(1);
+        res.json({ success: true, message: `${roleLabel} account deleted successfully` });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Failed to delete user account' });
+    }
+};
+
 module.exports = {
     getAllAdmins,
     createAdmin,
     resetAdminCredentials,
     toggleAdminStatus,
-    deleteAdmin
+    deleteAdmin,
+    getAllUsers,
+    resetUserPassword,
+    deleteUser
 };

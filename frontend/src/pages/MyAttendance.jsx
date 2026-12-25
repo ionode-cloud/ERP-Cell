@@ -1,13 +1,16 @@
-import { PacmanLoader } from 'react-spinners';
+import BookStackLoader from '../components/BookStackLoader';
 import { useEffect, useState } from 'react';
 import api from '../api/axios';
 import toast from 'react-hot-toast';
 import { CheckCircle, XCircle, Clock } from 'lucide-react';
+import TablePagination from '../components/TablePagination';
+import { usePagination } from '../hooks/usePagination';
 
 export default function MyAttendance() {
     const [records, setRecords] = useState([]);
     const [stats, setStats] = useState({ total: 0, present: 0, absent: 0, late: 0, percentage: 0 });
     const [loading, setLoading] = useState(true);
+    const pagination = usePagination(records, 10);
 
     useEffect(() => {
         api.get('/attendance/me')
@@ -42,7 +45,7 @@ export default function MyAttendance() {
         return <Clock size={18} color="#d97706" />;
     };
 
-    if (loading) return <div className="page-loading"><PacmanLoader color="#3ecec9" /></div>;
+    if (loading) return <div className="page-loading"><BookStackLoader /></div>;
 
     return (
         <div className="page">
@@ -56,15 +59,15 @@ export default function MyAttendance() {
             </div>
 
             {records.length > 0 ? (
-                <div className="card">
+                <div className="card admin-table-card">
                     <div className="progress-bar-container" style={{ marginBottom: '1.5rem' }}>
                         <div className="progress-bar" style={{ width: `${pct}%`, background: pct >= 75 ? '#059669' : '#dc2626' }} />
                     </div>
                     <div className="table-wrapper">
-                        <table className="data-table">
+                        <table className="data-table admin-modern-table">
                             <thead><tr><th>Date</th><th>Status</th></tr></thead>
                             <tbody>
-                                {records.map((r, i) => (
+                                {pagination.paginatedItems.map((r, i) => (
                                     <tr key={i}>
                                         <td>{new Date(r.date).toLocaleDateString()}</td>
                                         <td><div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>{statusIcon(r.status)}{r.status}</div></td>
@@ -73,6 +76,7 @@ export default function MyAttendance() {
                             </tbody>
                         </table>
                     </div>
+                    <TablePagination pagination={pagination} />
                 </div>
             ) : (
                 <div className="empty-state">No attendance records yet.</div>

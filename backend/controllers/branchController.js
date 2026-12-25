@@ -19,6 +19,23 @@ function sanitizeFeeStructure(fsInput) {
     return clean;
 }
 
+function sanitizeSubjects(rawSubjects) {
+    if (!Array.isArray(rawSubjects) || rawSubjects.length > 100) return null;
+    const seen = new Set();
+    const cleaned = [];
+    for (const entry of rawSubjects) {
+        if (typeof entry !== 'string') return null;
+        const trimmed = entry.trim().slice(0, 120);
+        if (!trimmed) continue;
+        const key = trimmed.toLowerCase();
+        if (!seen.has(key)) {
+            seen.add(key);
+            cleaned.push(trimmed);
+        }
+    }
+    return cleaned;
+}
+
 // @desc  Get all branches
 const getAllBranches = async (req, res) => {
     try {
@@ -96,8 +113,12 @@ const createBranch = async (req, res) => {
             payload.feeStructure = cleanFee;
         }
 
-        if (payload.subjects !== undefined && !Array.isArray(payload.subjects)) {
-            return res.status(400).json({ success: false, message: 'Subjects must be an array' });
+        if (payload.subjects !== undefined) {
+            const cleanSubjects = sanitizeSubjects(payload.subjects);
+            if (cleanSubjects === null) {
+                return res.status(400).json({ success: false, message: 'Subjects must be an array of strings (max 100)' });
+            }
+            payload.subjects = cleanSubjects;
         }
 
         const existing = await Branch.findOne({ code: payload.code });
@@ -118,11 +139,31 @@ const updateBranch = async (req, res) => {
         }
 
         const updates = pickAllowedFields(req.body, BRANCH_ALLOWED_FIELDS);
+        if (updates.name !== undefined) {
+            if (typeof updates.name !== 'string' || !updates.name.trim()) {
+                return res.status(400).json({ success: false, message: 'Invalid branch name' });
+            }
+            updates.name = updates.name.trim().slice(0, 150);
+        }
         if (updates.code !== undefined) {
             if (typeof updates.code !== 'string' || !updates.code.trim()) {
                 return res.status(400).json({ success: false, message: 'Invalid branch code' });
             }
             updates.code = updates.code.trim().toUpperCase();
+        }
+        if (updates.totalSeats !== undefined) {
+            const seats = Number(updates.totalSeats);
+            if (!Number.isFinite(seats) || seats < 1 || seats > 10000) {
+                return res.status(400).json({ success: false, message: 'Invalid totalSeats value' });
+            }
+            updates.totalSeats = seats;
+        }
+        if (updates.subjects !== undefined) {
+            const cleanSubjects = sanitizeSubjects(updates.subjects);
+            if (cleanSubjects === null) {
+                return res.status(400).json({ success: false, message: 'Subjects must be an array of strings (max 100)' });
+            }
+            updates.subjects = cleanSubjects;
         }
         if (updates.feeStructure !== undefined) {
             const cleanFee = sanitizeFeeStructure(updates.feeStructure);

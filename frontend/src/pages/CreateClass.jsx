@@ -1,4 +1,4 @@
-import { PacmanLoader } from 'react-spinners';
+import BookStackLoader from '../components/BookStackLoader';
 import { useEffect, useState } from 'react';
 import api from '../api/axios';
 import { useAuth } from '../context/useAuth';
@@ -81,7 +81,7 @@ export default function CreateClass() {
 
     const resetAll = () => { setStep('form'); setDone(false); setRows([]); setResult(null); setSubject(subjects[0] || ''); };
 
-    if (loading) return <div className="page-loader"><PacmanLoader color="#3ecec9" /><p>Loading...</p></div>;
+    if (loading) return <div className="page-loader"><BookStackLoader /><p>Loading...</p></div>;
 
     return (
         <div className="page">
@@ -146,11 +146,11 @@ export default function CreateClass() {
                     </div>
 
                     <div className="att-mark-list">
-                        <div className="att-mark-header" style={{ gridTemplateColumns: '1fr 140px' }}>
+                        <div className="att-mark-header att-mark-2col">
                             <span>Student</span><span style={{ textAlign: 'center' }}>Status (tap to change)</span>
                         </div>
                         {rows.map((r, idx) => (
-                            <div key={r.studentId} className="att-mark-row" style={{ gridTemplateColumns: '1fr 140px' }}>
+                            <div key={r.studentId} className="att-mark-row att-mark-2col">
                                 <div className="att-student-info">
                                     <div className="avatar avatar-sm" style={{ background: STATUS_BG[r.status], color: STATUS_COLORS[r.status] }}>{r.name?.charAt(0)}</div>
                                     <div><div className="att-student-name">{r.name}</div><div className="att-student-roll">{r.rollNo}</div></div>
@@ -172,7 +172,7 @@ export default function CreateClass() {
                             <span style={{ color: '#dc2626' }}>✗ {rows.filter(r => r.status === 'Absent').length}</span>
                             <span style={{ color: '#d97706' }}>⏱ {rows.filter(r => r.status === 'Late').length}</span>
                         </div>
-                        <div style={{ display: 'flex', gap: '.75rem' }}>
+                        <div style={{ display: 'flex', gap: '.75rem', flexWrap: 'wrap' }}>
                             <button className="btn-secondary" onClick={() => setStep('form')}>← Back</button>
                             <button className="btn-primary" disabled={submitting} onClick={handleSubmit}>
                                 <Send size={15} /> {submitting ? 'Saving...' : 'Submit Attendance'}

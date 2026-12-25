@@ -61,7 +61,7 @@ const getStudentFee = async (req, res) => {
 const getMyFee = async (req, res) => {
     try {
         const student = await Student.findOne({ userId: req.user._id });
-        if (!student) return res.status(404).json({ success: false, message: 'Student not found' });
+        if (!student || student.isActive === false) return res.status(404).json({ success: false, message: 'Student not found' });
         const fee = await Fee.findOne({ student: student._id })
             .populate('student', 'name rollNo email')
             .populate('branch', 'name code feeStructure');
@@ -245,7 +245,7 @@ const getRevenueSummary = async (req, res) => {
 const getMyAlerts = async (req, res) => {
     try {
         const student = await Student.findOne({ userId: req.user._id });
-        if (!student) return res.status(404).json({ success: false, message: 'Student not found' });
+        if (!student || student.isActive === false) return res.status(404).json({ success: false, message: 'Student not found' });
 
         const alerts = await Alert.find({
             student: student._id,

@@ -1,12 +1,14 @@
-import { PacmanLoader } from 'react-spinners';
+import BookStackLoader from '../../components/BookStackLoader';
 import { useEffect, useState } from 'react';
 import api from '../../api/axios';
 import toast from 'react-hot-toast';
 import FileDropZone from '../../components/FileDropZone';
+import TablePagination from '../../components/TablePagination';
+import { usePagination } from '../../hooks/usePagination';
 import {
     Plus, Search, Edit2, Trash2, Key, X, Copy, CheckCircle,
     User, Users, Heart, Landmark, School, Home, Building2,
-    FileText, Lock, ArrowLeft, Save, Briefcase
+    FileText, Lock, ArrowLeft, Save, Briefcase, Eye, EyeOff, RefreshCw
 } from 'lucide-react';
 
 /* ─── Default form state ────────────────────────────────────── */
@@ -228,8 +230,8 @@ function TeacherFullForm({ branches, initialForm = emptyForm, isEdit = false, on
                                 <input type="email" placeholder="Enter Email" value={form.email} onChange={set('email')} required disabled={!!isEdit} />
                             </div>
                             <div className="form-group">
-                                <label>Password *</label>
-                                <input type="text" value={form.name && form.employeeId ? `${form.name.split(' ')[0].toLowerCase()}@${form.employeeId}` : ''} readOnly placeholder="Auto-generated" style={{ background: '#f8fafc', color: '#64748b' }} />
+                                <label>Password</label>
+                                <input type="text" value="Auto-generated strong random password" readOnly style={{ background: '#f8fafc', color: '#64748b' }} />
                             </div>
                         </div>
                     </div>
@@ -239,7 +241,7 @@ function TeacherFullForm({ branches, initialForm = emptyForm, isEdit = false, on
                 <div className="add-student-submit-bar">
                     <button type="button" className="btn-secondary" onClick={onCancel}>Cancel</button>
                     <button type="submit" className="btn-primary" disabled={saving}>
-                        {saving ? <><PacmanLoader color="#3ecec9" size={10} /> Saving...</> : isEdit ? <><Save size={18} /> Update Teacher</> : <><Plus size={18} /> Add Teacher</>}
+                        {saving ? <><BookStackLoader size={10} /> Saving...</> : isEdit ? <><Save size={18} /> Update Teacher</> : <><Plus size={18} /> Add Teacher</>}
                     </button>
                 </div>
             </form>
@@ -258,11 +260,14 @@ export default function Teachers() {
     const [view, setView] = useState('list');
     const [editTeacher, setEditTeacher] = useState(null);
     const [credentials, setCredentials] = useState(null);
+    const [sessionCreds, setSessionCreds] = useState({});
+    const [resettingCred, setResettingCred] = useState(false);
+    const [showCredPw, setShowCredPw] = useState(true);
     const [copied, setCopied] = useState('');
 
     const fetchAll = async () => {
         try {
-            const [tRes, bRes] = await Promise.all([api.get('/teachers'), api.get('/branches')]);
+            const [tRes, bRes] = await Promise.all([api.get('/teachers', { params: { limit: 200 } }), api.get('/branches')]);
             setTeachers(tRes.data.data || []);
             setBranches(bRes.data.data || []);
         } catch { toast.error('Failed to load teachers'); }
@@ -286,11 +291,31 @@ export default function Teachers() {
         catch { toast.error('Delete failed'); }
     };
 
-    const handleRegen = async (id) => {
+    const openCredentials = (t) => {
+        const loginId = (t.userId?.loginId || t.email || '').toLowerCase();
+        setShowCredPw(true);
+        setCredentials({
+            teacherId: t._id,
+            name: t.name,
+            loginId,
+            password: sessionCreds[loginId] || null,
+        });
+    };
+
+    const handleRegen = async (id, name) => {
+        setResettingCred(true);
         try {
             const res = await api.post(`/teachers/${id}/credentials`);
-            setCredentials(res.data.credentials);
+            const creds = res.data.credentials;
+            const loginKey = (creds?.loginId || '').toLowerCase();
+            if (creds?.password && loginKey) {
+                setSessionCreds(prev => ({ ...prev, [loginKey]: creds.password }));
+            }
+            setShowCredPw(true);
+            setCredentials({ ...creds, teacherId: id, name });
+            toast.success('Teacher password reset successfully');
         } catch { toast.error('Failed to reset credentials'); }
+        finally { setResettingCred(false); }
     };
 
     const filtered = teachers.filter(t =>
@@ -298,6 +323,7 @@ export default function Teachers() {
         t.email?.toLowerCase().includes(search.toLowerCase()) ||
         t.employeeId?.toLowerCase().includes(search.toLowerCase())
     );
+    const pagination = usePagination(filtered, 10);
 
     /* ── Add teacher view ─── */
     if (view === 'add') {
@@ -306,7 +332,18 @@ export default function Teachers() {
                 branches={branches}
                 initialForm={emptyForm}
                 isEdit={false}
-                onSuccess={(creds) => { setView('list'); if (creds) setCredentials(creds); fetchAll(); }}
+                onSuccess={(creds) => {
+                    setView('list');
+                    if (creds) {
+                        const key = (creds.loginId || '').toLowerCase();
+                        if (key && creds.password) {
+                            setSessionCreds(prev => ({ ...prev, [key]: creds.password }));
+                        }
+                        setShowCredPw(true);
+                        setCredentials(creds);
+                    }
+                    fetchAll();
+                }}
                 onCancel={() => setView('list')}
             />
         );
@@ -332,17 +369,17 @@ export default function Teachers() {
                 <button className="btn-primary" onClick={openAdd}><Plus size={18} />Add Teacher</button>
             </div>
 
-            <div className="card">
+            <div className="card admin-table-card">
                 <div className="table-toolbar">
                     <div className="search-box"><Search size={16} /><input placeholder="Search by name, email, employee ID..." value={search} onChange={e => setSearch(e.target.value)} /></div>
                 </div>
-                {loading ? <div className="table-loading"><PacmanLoader color="#3ecec9" /></div> : (
+                {loading ? <div className="table-loading"><BookStackLoader /></div> : (
                     <div className="table-wrapper">
-                        <table className="data-table">
+                        <table className="data-table admin-modern-table">
                             <thead><tr><th>Name</th><th>Employee ID</th><th>Branch</th><th>Qualification</th><th>Login Email</th><th>Actions</th></tr></thead>
                             <tbody>
                                 {filtered.length === 0 ? <tr><td colSpan={6} className="empty-row">No teachers found</td></tr> :
-                                    filtered.map(t => (
+                                    pagination.paginatedItems.map(t => (
                                         <tr key={t._id}>
                                             <td><div className="cell-with-avatar"><div className="avatar avatar-green">{t.name?.charAt(0)}</div>{t.name}</div></td>
                                             <td>{t.employeeId}</td>
@@ -352,7 +389,7 @@ export default function Teachers() {
                                             <td>
                                                 <div className="action-btns">
                                                     <button className="btn-icon btn-edit" title="Edit" onClick={() => openEdit(t)}><Edit2 size={15} /></button>
-                                                    <button className="btn-icon btn-key" title="Reset Password" onClick={() => handleRegen(t._id)}><Key size={15} /></button>
+                                                    <button className="btn-icon btn-key" title="View Credentials" onClick={() => openCredentials(t)}><Key size={15} /></button>
                                                     <button className="btn-icon btn-delete" title="Delete" onClick={() => handleDelete(t._id)}><Trash2 size={15} /></button>
                                                 </div>
                                             </td>
@@ -362,18 +399,23 @@ export default function Teachers() {
                         </table>
                     </div>
                 )}
+                {!loading && <TablePagination pagination={pagination} />}
             </div>
 
-            {/* Credential Reveal Modal */}
+            {/* Credential Modal */}
             {credentials && (
                 <div className="modal-overlay" onClick={() => setCredentials(null)}>
                     <div className="modal modal-sm" onClick={e => e.stopPropagation()}>
                         <div className="modal-header">
-                            <h2>🎉 Teacher Credentials</h2>
+                            <h2>🔑 {credentials.name ? `${credentials.name}'s Credentials` : 'Teacher Credentials'}</h2>
                             <button className="modal-close" onClick={() => setCredentials(null)}><X size={20} /></button>
                         </div>
                         <div className="modal-form">
-                            <p className="cred-note">Share these credentials with the teacher. Save the password — it won't be shown again.</p>
+                            <p className="cred-note">
+                                {credentials.password
+                                    ? 'Share these login credentials with the teacher.'
+                                    : 'Existing password is unchanged. Click Reset Password only if you want to generate a new one.'}
+                            </p>
                             <div className="cred-box">
                                 <div className="cred-row">
                                     <div>
@@ -387,15 +429,37 @@ export default function Teachers() {
                                 <div className="cred-row">
                                     <div>
                                         <div className="cred-label">Password</div>
-                                        <div className="cred-value cred-password">{credentials.password}</div>
+                                        <div className={credentials.password ? 'cred-value cred-password' : 'text-muted-sm'}>
+                                            {credentials.password
+                                                ? (showCredPw ? credentials.password : '••••••••••••')
+                                                : 'Unchanged (hidden for security)'}
+                                        </div>
                                     </div>
-                                    <button className="btn-icon btn-edit" onClick={() => copyText(credentials.password, 'pw')}>
-                                        {copied === 'pw' ? <CheckCircle size={16} color="#059669" /> : <Copy size={16} />}
-                                    </button>
+                                    {credentials.password && (
+                                        <div style={{ display: 'flex', gap: 6 }}>
+                                            <button type="button" className="btn-icon btn-edit" title={showCredPw ? 'Hide Password' : 'Show Password'} onClick={() => setShowCredPw(!showCredPw)}>
+                                                {showCredPw ? <EyeOff size={16} /> : <Eye size={16} />}
+                                            </button>
+                                            <button type="button" className="btn-icon btn-edit" title="Copy Password" onClick={() => copyText(credentials.password, 'pw')}>
+                                                {copied === 'pw' ? <CheckCircle size={16} color="#059669" /> : <Copy size={16} />}
+                                            </button>
+                                        </div>
+                                    )}
                                 </div>
                             </div>
-                            <div className="modal-actions">
-                                <button className="btn-primary" style={{ width: '100%', justifyContent: 'center' }} onClick={() => setCredentials(null)}>Done</button>
+                            <div className="modal-actions" style={{ display: 'flex', gap: '.6rem' }}>
+                                {credentials.teacherId && (
+                                    <button
+                                        type="button"
+                                        className="btn-secondary"
+                                        style={{ flex: 1, justifyContent: 'center' }}
+                                        disabled={resettingCred}
+                                        onClick={() => handleRegen(credentials.teacherId, credentials.name)}
+                                    >
+                                        <RefreshCw size={15} /> {resettingCred ? 'Resetting...' : 'Reset Password'}
+                                    </button>
+                                )}
+                                <button className="btn-primary" style={{ flex: 1, justifyContent: 'center' }} onClick={() => setCredentials(null)}>Done</button>
                             </div>
                         </div>
                     </div>

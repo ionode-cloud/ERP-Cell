@@ -152,30 +152,27 @@ function validateStrongPassword(password) {
 }
 
 /**
- * Generates a cryptographically random 12-character password satisfying strong password rules.
+ * Generates a cryptographically random password in format: Name + SpecialChar + Numbers.
+ * Always satisfies strong password rules (min 12 chars, upper, lower, digit, symbol).
  */
-function generateStrongPassword() {
-    const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-    const lower = 'abcdefghijkmnopqrstuvwxyz';
-    const digits = '23456789';
-    const symbols = '!@#$%^&*';
-    const all = upper + lower + digits + symbols;
+function generateStrongPassword(name = '') {
+    const cleaned = String(name || '')
+        .trim()
+        .replace(/^(dr|prof|mr|mrs|ms)\.?\s+/i, '');
+    const firstLetters = (cleaned.split(/\s+/)[0] || '').replace(/[^A-Za-z]/g, '');
+    const rawBase = firstLetters.length >= 2 ? firstLetters.slice(0, 7) : 'User';
+    const namePart = rawBase.charAt(0).toUpperCase() + rawBase.slice(1).toLowerCase();
 
-    const chars = [
-        upper[crypto.randomInt(upper.length)],
-        lower[crypto.randomInt(lower.length)],
-        digits[crypto.randomInt(digits.length)],
-        symbols[crypto.randomInt(symbols.length)]
-    ];
-    for (let i = chars.length; i < 12; i++) {
-        chars.push(all[crypto.randomInt(all.length)]);
+    const symbols = '@#$%&*!';
+    const specialChar = symbols[crypto.randomInt(symbols.length)];
+
+    const digitCount = Math.max(4, 12 - namePart.length - 1);
+    let numbers = '';
+    for (let i = 0; i < digitCount; i++) {
+        numbers += String(crypto.randomInt(10));
     }
-    // Fisher-Yates shuffle
-    for (let i = chars.length - 1; i > 0; i--) {
-        const j = crypto.randomInt(i + 1);
-        [chars[i], chars[j]] = [chars[j], chars[i]];
-    }
-    return chars.join('');
+
+    return `${namePart}${specialChar}${numbers}`;
 }
 
 function getMfaKey() {

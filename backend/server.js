@@ -23,6 +23,10 @@ const attendanceRoutes = require('./routes/attendanceRoutes');
 const markRoutes = require('./routes/markRoutes');
 const uploadRoutes = require('./routes/uploadRoutes');
 const adminRoutes = require('./routes/adminRoutes');
+const timetableRoutes = require('./routes/timetableRoutes');
+const quizRoutes = require('./routes/quizRoutes');
+const certificateRoutes = require('./routes/certificateRoutes');
+const noticeRoutes = require('./routes/noticeRoutes');
 
 function validateEnv() {
     if (!process.env.MONGODB_URI) {
@@ -120,6 +124,10 @@ function createApp() {
     app.use('/api/marks', markRoutes);
     app.use('/api/uploads', uploadRoutes);
     app.use('/api/admins', adminRoutes);
+    app.use('/api/timetable', timetableRoutes);
+    app.use('/api/quizzes', quizRoutes);
+    app.use('/api/certificates', certificateRoutes);
+    app.use('/api/notices', noticeRoutes);
 
     // Health Check (no internal environment or version details)
     app.get('/', (req, res) => res.json({ status: 'ok', service: 'College ERP API' }));
@@ -159,15 +167,19 @@ function createApp() {
     return app;
 }
 
-if (require.main === module) {
+async function startServer() {
     validateEnv();
-    connectDB();
+    await connectDB();
     const app = createApp();
     const PORT = process.env.PORT || 5000;
     const server = app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
     server.requestTimeout = 30000;
     server.headersTimeout = 15000;
     server.keepAliveTimeout = 5000;
+}
+
+if (require.main === module) {
+    startServer();
 }
 
 module.exports = { createApp, validateEnv, getAllowedOrigins };

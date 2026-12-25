@@ -10,8 +10,10 @@ const connectDB = async () => {
         mongoose.set('strictQuery', true);
 
         const conn = await mongoose.connect(process.env.MONGODB_URI, {
-            serverSelectionTimeoutMS: 10000,
+            serverSelectionTimeoutMS: 20000,
+            connectTimeoutMS: 20000,
             socketTimeoutMS: 30000,
+            family: 4,
             maxPoolSize: 20,
             minPoolSize: 2,
             autoIndex: process.env.NODE_ENV !== 'production'

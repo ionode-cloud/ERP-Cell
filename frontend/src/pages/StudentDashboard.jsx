@@ -1,13 +1,17 @@
-import { PacmanLoader } from 'react-spinners';
-import { useEffect, useState } from 'react';
+import BookStackLoader from '../components/BookStackLoader';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../api/axios';
 import { useAuth } from '../context/useAuth';
+import CredentialsTab from '../components/CredentialsTab';
+import TimetableGrid from '../components/TimetableGrid';
+import ProfileAvatar from '../components/ProfileAvatar';
+import TablePagination from '../components/TablePagination';
+import { usePagination } from '../hooks/usePagination';
 import {
     GraduationCap, IndianRupee, ClipboardCheck, AlertTriangle,
     BookOpen, User, Calendar, Award, Users, Heart, Landmark,
-    School, Home, Building2, FileText, Phone, Mail, MapPin, Hash,
-    Lock, Eye, EyeOff, Copy, CheckCircle
+    School, Home, Building2, FileText, Megaphone, ArrowRight
 } from 'lucide-react';
 
 const STATUS_COLORS = { Present: '#059669', Absent: '#dc2626', Late: '#d97706' };
@@ -49,30 +53,34 @@ export default function StudentDashboard() {
     const [attStats, setAttStats] = useState({ total: 0, present: 0, absent: 0, late: 0, percentage: 0 });
     const [marks, setMarks] = useState([]);
     const [alerts, setAlerts] = useState([]);
+    const [noticeAlert, setNoticeAlert] = useState({ unreadCount: 0, latestNotice: null });
+    const [timetable, setTimetable] = useState([]);
+    const [todayDay, setTodayDay] = useState('');
     const [loading, setLoading] = useState(true);
     const [activeTab, setActiveTab] = useState('overview');
-    const [showPw, setShowPw] = useState(false);
-    const [copied, setCopied] = useState('');
-
-    const copyText = (text, key) => {
-        navigator.clipboard.writeText(text);
-        setCopied(key);
-        setTimeout(() => setCopied(''), 2000);
-    };
+    const marksPagination = usePagination(marks, 8);
 
     useEffect(() => {
         const fetchAll = async () => {
             try {
-                const [profRes, feeRes, attRes, markRes, alertRes] = await Promise.all([
+                const [profRes, feeRes, attRes, markRes, alertRes, ttRes, noticeRes] = await Promise.all([
                     api.get('/students/me'),
                     api.get('/fees/me'),
                     api.get('/attendance/me'),
                     api.get('/marks/me'),
                     api.get('/fees/alerts'),
+                    api.get(`/timetable/me?_t=${Date.now()}`).catch(() => ({ data: { data: [] } })),
+                    api.get('/notices/unread-count').catch(() => ({ data: { unreadCount: 0, latestNotice: null } })),
                 ]);
                 setProfile(profRes.data.data);
                 setFees(feeRes.data.data);
                 setAlerts(alertRes.data.data || []);
+                setNoticeAlert({
+                    unreadCount: noticeRes.data?.unreadCount || 0,
+                    latestNotice: noticeRes.data?.latestNotice || null
+                });
+                setTimetable(ttRes.data?.data || []);
+                setTodayDay(ttRes.data?.todayDay || '');
                 const attData = attRes.data.data;
                 const records = Array.isArray(attData) ? attData : (attData?.records || []);
                 setAttendance(records);
@@ -93,13 +101,35 @@ export default function StudentDashboard() {
         fetchAll();
     }, []);
 
-    if (loading) return <div className="page-loader"><PacmanLoader color="#3ecec9" /><p>Loading your dashboard...</p></div>;
+    const refreshTimetable = useCallback(() => {
+        api.get(`/timetable/me?_t=${Date.now()}`)
+            .then((res) => {
+                setTimetable(res.data?.data || []);
+                setTodayDay(res.data?.todayDay || '');
+            })
+            .catch(() => {});
+    }, []);
+
+    useEffect(() => {
+        if (activeTab === 'timetable') {
+            refreshTimetable();
+        }
+    }, [activeTab, refreshTimetable]);
+
+    useEffect(() => {
+        const onFocus = () => {
+            if (activeTab === 'timetable') refreshTimetable();
+        };
+        window.addEventListener('focus', onFocus);
+        return () => window.removeEventListener('focus', onFocus);
+    }, [activeTab, refreshTimetable]);
+
+    if (loading) return <div className="page-loader"><BookStackLoader /><p>Loading your dashboard...</p></div>;
     if (!profile) return <div className="page"><p style={{ padding: '2rem' }}>Profile not found. Please contact admin.</p></div>;
 
     const totalFee = fees?.totalAmount || 0;
     const paidFee = fees?.paidAmount || 0;
     const balanceFee = fees?.dueAmount !== undefined ? fees.dueAmount : (totalFee - paidFee);
-    const feePercent = totalFee > 0 ? Math.round((paidFee / totalFee) * 100) : 0;
 
     const safeAttendance = Array.isArray(attendance) ? attendance : [];
     const { total: totalClasses, present: presentCount, absent: absentCount, late: lateCount, percentage: attendancePercent } = attStats;
@@ -111,11 +141,12 @@ export default function StudentDashboard() {
         if (!marksBySubject[m.subject]) marksBySubject[m.subject] = [];
         marksBySubject[m.subject].push(m);
     });
-    const recentMarks = [...marks].slice(0, 8);
 
     const TABS = [
         { id: 'overview', label: 'Overview' },
         { id: 'details', label: 'My Details' },
+        { id: 'credentials', label: 'Credentials' },
+        { id: 'timetable', label: 'Timetable' },
         { id: 'academic', label: 'Academic' },
     ];
 
@@ -123,7 +154,7 @@ export default function StudentDashboard() {
         <div className="page">
             {/* ── Profile Header ── */}
             <div className="std-profile-header">
-                <div className="std-avatar">{profile.name?.split(' ').map(n => n[0]).join('').slice(0, 2)}</div>
+                <ProfileAvatar photoUrl={profile.photoUrl} name={profile.name} />
                 <div className="std-profile-info">
                     <h1>{profile.name}</h1>
                     <p className="std-profile-sub">
@@ -141,6 +172,36 @@ export default function StudentDashboard() {
                     {profile.academicYear && <div className="meta-item"><span className="meta-label">Academic Year</span><span className="meta-value">{profile.academicYear}</span></div>}
                 </div>
             </div>
+
+            {/* ── New Notice Blinking Red Alert ── */}
+            {noticeAlert.unreadCount > 0 && (
+                <div
+                    className="alert-banner notice-blink-banner"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => navigate('/notice-board')}
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') navigate('/notice-board'); }}
+                    style={{ marginBottom: '1rem', cursor: 'pointer' }}
+                >
+                    <Megaphone size={20} color="#dc2626" />
+                    <div style={{ flex: 1 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <span className="notice-blink-pill">New Notice</span>
+                            <strong>
+                                {noticeAlert.latestNotice?.title || `${noticeAlert.unreadCount} unread announcement(s)`}
+                            </strong>
+                        </div>
+                        <p style={{ margin: '3px 0 0', fontSize: '.84rem' }}>
+                            {noticeAlert.unreadCount > 1
+                                ? `You have ${noticeAlert.unreadCount} new notices on the Notice Board.`
+                                : 'A new official notice has been posted. Click to view Notice Board.'}
+                        </p>
+                    </div>
+                    <span className="notice-banner-cta">
+                        View <ArrowRight size={14} />
+                    </span>
+                </div>
+            )}
 
             {/* ── Fee Alerts ── */}
             {alerts.map(alert => (
@@ -223,64 +284,40 @@ export default function StudentDashboard() {
 
                     <div className="std-two-col">
                         {/* Fees */}
-                        <div className="card">
-                            <div className="card-header-row">
-                                <h2 className="card-title"><IndianRupee size={18} />Fee Details</h2>
+                        <div className="card" style={{ borderTop: '3px solid #f39c12' }}>
+                            <div className="card-header-row" style={{ marginBottom: '1rem', paddingBottom: '.75rem', borderBottom: '1px solid var(--border)' }}>
+                                <h2 className="card-title"><IndianRupee size={18} />Fees Details</h2>
                                 <span className={`badge ${balanceFee > 0 ? 'badge-warning' : 'badge-success'}`}>{balanceFee > 0 ? 'Pending' : 'Paid'}</span>
                             </div>
-                            <div className="fee-summary-grid">
-                                <div className="fee-card fee-total"><div className="fee-card-label">Total Fee</div><div className="fee-card-amount">₹{totalFee.toLocaleString()}</div></div>
-                                <div className="fee-card fee-paid"><div className="fee-card-label">Paid</div><div className="fee-card-amount">₹{paidFee.toLocaleString()}</div></div>
-                                <div className="fee-card fee-balance"><div className="fee-card-label">Balance</div><div className="fee-card-amount">₹{balanceFee.toLocaleString()}</div></div>
-                            </div>
-                            <div className="progress-section">
-                                <div className="progress-label"><span>Payment Progress</span><span>{feePercent}%</span></div>
-                                <div className="progress-bar-bg"><div className="progress-bar-fill" style={{ width: `${feePercent}%`, background: feePercent === 100 ? '#059669' : '#2563eb' }} /></div>
-                            </div>
-                            {(() => {
-                                const payments = (fees?.payments || []).map(p => ({
-                                    date: p.date,
-                                    amount: p.amount,
-                                    type: 'payment',
-                                    method: p.method || 'Cash',
-                                    description: p.remarks || p.description || '—',
-                                }));
-                                const charges = (fees?.charges || []).map(c => ({
-                                    date: c.date,
-                                    amount: c.amount,
-                                    type: 'charge',
-                                    method: 'Branch Fee',
-                                    description: c.description || 'Additional branch fee',
-                                }));
-                                const history = [...payments, ...charges].sort((a, b) => new Date(b.date) - new Date(a.date));
-                                if (history.length === 0) return null;
-                                return (
-                                    <div className="payment-history">
-                                        <div className="payment-history-title">Fee History</div>
-                                        <table className="mini-table">
-                                            <thead><tr><th>#</th><th>Type</th><th>Amount</th><th>Method</th><th>Description</th><th>Date</th></tr></thead>
-                                            <tbody>
-                                                {history.map((h, i) => (
-                                                    <tr key={i}>
-                                                        <td>{i + 1}</td>
-                                                        <td>
-                                                            <span style={{ fontSize: '.72rem', fontWeight: 700, padding: '2px 7px', borderRadius: 20, background: h.type === 'payment' ? '#d1fae5' : '#fee2e2', color: h.type === 'payment' ? '#065f46' : '#991b1b' }}>
-                                                                {h.type === 'payment' ? 'Payment' : 'Charge'}
-                                                            </span>
-                                                        </td>
-                                                        <td style={{ fontWeight: 700, color: h.type === 'payment' ? '#059669' : '#dc2626' }}>
-                                                            {h.type === 'payment' ? '' : '+'}₹{h.amount?.toLocaleString()}
-                                                        </td>
-                                                        <td>{h.method}</td>
-                                                        <td>{h.description}</td>
-                                                        <td>{h.date ? new Date(h.date).toLocaleDateString() : '—'}</td>
-                                                    </tr>
-                                                ))}
-                                            </tbody>
-                                        </table>
+                            <div className="std-fee-banners">
+                                <div className="std-fee-banner" style={{ background: '#00b4eb' }}>
+                                    <div>
+                                        <div className="std-fee-banner-amount">
+                                            ₹{Number(totalFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        </div>
+                                        <div className="std-fee-banner-label">Total Fee</div>
                                     </div>
-                                );
-                            })()}
+                                    <span className="std-fee-watermark" aria-hidden="true">₹</span>
+                                </div>
+                                <div className="std-fee-banner" style={{ background: '#f39c12' }}>
+                                    <div>
+                                        <div className="std-fee-banner-amount">
+                                            ₹{Number(paidFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        </div>
+                                        <div className="std-fee-banner-label">Total Paid</div>
+                                    </div>
+                                    <span className="std-fee-watermark" aria-hidden="true">₹</span>
+                                </div>
+                                <div className="std-fee-banner" style={{ background: '#ef5b4f' }}>
+                                    <div>
+                                        <div className="std-fee-banner-amount">
+                                            ₹{Number(balanceFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        </div>
+                                        <div className="std-fee-banner-label">Total Outstanding</div>
+                                    </div>
+                                    <span className="std-fee-watermark" aria-hidden="true">₹</span>
+                                </div>
+                            </div>
                         </div>
 
                         {/* Attendance */}
@@ -425,48 +462,19 @@ export default function StudentDashboard() {
                         </div>
                     </DetailCard>
 
-                    {/* 🔐 Login Details */}
-                    <DetailCard icon={Lock} title="Login Details" color="#1d4ed8">
-                        <div className="login-detail-box">
-                            <div className="login-detail-row">
-                                <div className="login-detail-label">Login ID (Email)</div>
-                                <div className="login-detail-value-row">
-                                    <span className="login-detail-value">{profile.userId?.loginId || profile.email}</span>
-                                    <button className="btn-icon btn-edit" title="Copy" onClick={() => copyText(profile.userId?.loginId || profile.email, 'lid')}>
-                                        {copied === 'lid' ? <CheckCircle size={14} color="#059669" /> : <Copy size={14} />}
-                                    </button>
-                                </div>
-                            </div>
-                            <div className="login-detail-row">
-                                <div className="login-detail-label">Password</div>
-                                <div className="login-detail-value-row">
-                                    <span className="login-detail-value login-pw">
-                                        {showPw
-                                            ? `${profile.name?.split(' ')[0]?.toLowerCase()}@${profile.rollNo}`
-                                            : '••••••••••••'}
-                                    </span>
-                                    <button className="btn-icon btn-edit" title={showPw ? 'Hide' : 'Show'} onClick={() => setShowPw(v => !v)}>
-                                        {showPw ? <EyeOff size={14} /> : <Eye size={14} />}
-                                    </button>
-                                    {showPw && (
-                                        <button className="btn-icon btn-edit" title="Copy" onClick={() => copyText(`${profile.name?.split(' ')[0]?.toLowerCase()}@${profile.rollNo}`, 'pw')}>
-                                            {copied === 'pw' ? <CheckCircle size={14} color="#059669" /> : <Copy size={14} />}
-                                        </button>
-                                    )}
-                                </div>
-                            </div>
-                            <p className="login-detail-hint">💡 Password format: <code>firstname@rollno</code>. Contact admin to reset.</p>
-                        </div>
-                    </DetailCard>
-
                 </div>
+            )}
+
+            {/* ═══════════ CREDENTIALS TAB ═══════════ */}
+            {activeTab === 'credentials' && (
+                <CredentialsTab loginId={profile.userId?.loginId || profile.email || user?.loginId} />
             )}
 
             {/* ═══════════ ACADEMIC TAB ═══════════ */}
             {activeTab === 'academic' && (
                 <>
                     {/* Marks Section */}
-                    <div className="card" style={{ marginBottom: '1.25rem' }}>
+                    <div className="card admin-table-card" style={{ marginBottom: '1.25rem' }}>
                         <div className="card-header-row" style={{ marginBottom: '1rem' }}>
                             <h2 className="card-title"><Award size={18} />My Marks</h2>
                             <span className="text-muted-sm">{marks.length} records · {Object.keys(marksBySubject).length} subjects</span>
@@ -488,21 +496,22 @@ export default function StudentDashboard() {
                                     })}
                                 </div>
                                 <div className="table-wrapper">
-                                    <table className="mini-table">
-                                        <thead><tr><th>Subject</th><th>Type</th><th>Marks</th><th>Date</th>{recentMarks.some(m => m.remarks) && <th>Remarks</th>}</tr></thead>
+                                    <table className="mini-table admin-modern-table">
+                                        <thead><tr><th>Subject</th><th>Type</th><th>Marks</th><th>Date</th>{marks.some(m => m.remarks) && <th>Remarks</th>}</tr></thead>
                                         <tbody>
-                                            {recentMarks.map((m, i) => (
+                                            {marksPagination.paginatedItems.map((m, i) => (
                                                 <tr key={i}>
                                                     <td style={{ fontWeight: 600 }}>{m.subject}</td>
                                                     <td><span className="marks-chip">{m.examType}</span></td>
                                                     <td><span style={{ fontWeight: 700, color: m.marks >= (m.maxMarks * 0.6) ? '#059669' : '#dc2626' }}>{m.marks}</span><span className="text-muted-sm">/{m.maxMarks}</span></td>
                                                     <td className="text-muted-sm">{m.date ? new Date(m.date).toLocaleDateString() : '—'}</td>
-                                                    {recentMarks.some(m => m.remarks) && <td className="text-muted-sm">{m.remarks || '—'}</td>}
+                                                    {marks.some(mk => mk.remarks) && <td className="text-muted-sm">{m.remarks || '—'}</td>}
                                                 </tr>
                                             ))}
                                         </tbody>
                                     </table>
                                 </div>
+                                <TablePagination pagination={marksPagination} pageSizeOptions={[5, 8, 15, 30]} />
                             </>
                         )}
                     </div>
@@ -517,6 +526,30 @@ export default function StudentDashboard() {
                         </div>
                     )}
                 </>
+            )}
+
+            {/* ═══════════ TIMETABLE TAB ═══════════ */}
+            {activeTab === 'timetable' && (
+                timetable.length === 0 ? (
+                    <div className="card">
+                        <div className="empty-state">
+                            No timetable has been published for {profile.branch?.name || 'your branch'} yet.
+                        </div>
+                    </div>
+                ) : (
+                    <TimetableGrid
+                        entries={timetable}
+                        title={`${[
+                            profile.branch?.code || profile.branch?.name,
+                            profile.academicYear,
+                            profile.semester ? `Sem ${profile.semester}` : '',
+                            [profile.className, profile.section].filter(Boolean).join('-')
+                        ].filter(Boolean).join(' / ')} Timetable`}
+                        subtitle={profile.branch?.name ? `${profile.branch.name} — Weekly Schedule` : ''}
+                        todayDay={todayDay}
+                        highlightToday
+                    />
+                )
             )}
         </div>
     );

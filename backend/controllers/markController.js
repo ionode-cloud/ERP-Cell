@@ -24,7 +24,7 @@ const recordMark = async (req, res) => {
         if (!Number.isFinite(parsedMax) || parsedMax <= 0 || parsedMax > 1000) {
             return res.status(400).json({ success: false, message: 'maxMarks must be between 1 and 1000' });
         }
-        if (!Number.isFinite(parsedMarks) || parsedMarks < 0 || parsedMarks > parsedMax || parsedMarks > 100) {
+        if (!Number.isFinite(parsedMarks) || parsedMarks < 0 || parsedMarks > parsedMax) {
             return res.status(400).json({ success: false, message: 'marks must be a valid number within allowed range' });
         }
 
@@ -34,7 +34,7 @@ const recordMark = async (req, res) => {
             if (!teacher) return res.status(403).json({ success: false, message: 'Teacher profile not found' });
         }
 
-        const student = await Student.findById(studentId).select('_id branch isActive');
+        const student = await Student.findById(studentId).select('_id branch semester academicYear isActive');
         if (!student || !student.isActive) return res.status(404).json({ success: false, message: 'Student not found' });
 
         if (teacher && !teacher.branch.equals(student.branch)) {
@@ -53,6 +53,8 @@ const recordMark = async (req, res) => {
             examType: safeExamType,
             marks: parsedMarks,
             maxMarks: parsedMax,
+            semester: student.semester,
+            academicYear: student.academicYear || '',
             date: parsedDate,
             remarks: typeof remarks === 'string' ? remarks.trim().slice(0, 500) : '',
             markedBy: teacher?._id
@@ -103,13 +105,13 @@ const recordMarksBulk = async (req, res) => {
                 return res.status(400).json({ success: false, message: 'Invalid studentId in records' });
             }
             const m = Number(r.marks);
-            if (!Number.isFinite(m) || m < 0 || m > parsedMax || m > 100) {
+            if (!Number.isFinite(m) || m < 0 || m > parsedMax) {
                 return res.status(400).json({ success: false, message: 'Invalid marks value in records' });
             }
             studentIds.push(r.studentId);
         }
 
-        const students = await Student.find({ _id: { $in: studentIds }, isActive: true }).select('_id branch');
+        const students = await Student.find({ _id: { $in: studentIds }, isActive: true }).select('_id branch semester academicYear');
         const studentMap = new Map(students.map(s => [s._id.toString(), s]));
         for (const sid of studentIds) {
             const stu = studentMap.get(String(sid));
@@ -131,6 +133,8 @@ const recordMarksBulk = async (req, res) => {
                     examType: safeExamType,
                     marks: Number(r.marks),
                     maxMarks: parsedMax,
+                    semester: stu.semester,
+                    academicYear: stu.academicYear || '',
                     date: parsedDate,
                     remarks: typeof r.remarks === 'string' ? r.remarks.trim().slice(0, 500) : '',
                     markedBy: teacher?._id
@@ -180,9 +184,17 @@ const getBranchMarks = async (req, res) => {
 const getMyMarks = async (req, res) => {
     try {
         const student = await Student.findOne({ userId: req.user._id });
-        if (!student) return res.status(404).json({ success: false, message: 'Student not found' });
+        if (!student || student.isActive === false) return res.status(404).json({ success: false, message: 'Student not found' });
         const marks = await Mark.find({ student: student._id }).sort({ date: -1 });
-        res.json({ success: true, data: marks });
+        const enriched = marks.map((m) => {
+            const obj = typeof m.toObject === 'function' ? m.toObject() : { ...m };
+            return {
+                ...obj,
+                semester: obj.semester ?? student.semester,
+                academicYear: obj.academicYear || student.academicYear || ''
+            };
+        });
+        res.json({ success: true, data: enriched });
     } catch (error) {
         res.status(500).json({ success: false, message: 'Failed to retrieve your marks' });
     }

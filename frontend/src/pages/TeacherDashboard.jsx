@@ -1,14 +1,19 @@
-import { PacmanLoader } from 'react-spinners';
+import BookStackLoader from '../components/BookStackLoader';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../api/axios';
 import { useAuth } from '../context/useAuth';
+import CredentialsTab from '../components/CredentialsTab';
+import ProfileAvatar from '../components/ProfileAvatar';
+import TablePagination from '../components/TablePagination';
+import { usePagination } from '../hooks/usePagination';
 import toast from 'react-hot-toast';
 import {
     Users, ClipboardCheck, GraduationCap, BookOpen, Mail, Phone, Award,
     Plus, CheckCircle, XCircle, Clock, Send, ChevronRight, PenLine, X,
-    Calendar, History, Edit2, Trash2, Save, Key, Copy,
-    Heart, Landmark, School, Home, Building2, FileText, Lock, User, Briefcase
+    Calendar, History, Edit2, Trash2, Save, Key, Copy, RefreshCw, Eye, EyeOff,
+    Heart, Landmark, School, Home, Building2, FileText, Lock, User, Briefcase,
+    Megaphone, ArrowRight
 } from 'lucide-react';
 
 // ─── Status helpers ───
@@ -246,7 +251,7 @@ function CreateClassPanel({ profile, students, attendance, onClose, onSubmitted 
                             <label>Date</label>
                             <input type="date" value={date} onChange={e => setDate(e.target.value)} max={new Date().toISOString().slice(0, 10)} />
                         </div>
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                        <div className="form-grid-2">
                             <div className="form-group">
                                 <label>Start Time</label>
                                 <input type="time" value={startTime} onChange={e => setStartTime(e.target.value)} />
@@ -256,7 +261,7 @@ function CreateClassPanel({ profile, students, attendance, onClose, onSubmitted 
                                 <input type="time" value={endTime} onChange={e => setEndTime(e.target.value)} />
                             </div>
                         </div>
-                        <div style={{ display: 'flex', gap: '.75rem', marginTop: '.5rem' }}>
+                        <div style={{ display: 'flex', gap: '.75rem', marginTop: '.5rem', flexWrap: 'wrap' }}>
                             <button className="btn-secondary" onClick={onClose}>Cancel</button>
                             <button className="btn-primary" onClick={startClass} style={{ flex: 1, justifyContent: 'center' }}>
                                 <Users size={16} />Start Class ({students.length} students) <ChevronRight size={16} />
@@ -290,6 +295,7 @@ function CreateClassPanel({ profile, students, attendance, onClose, onSubmitted 
                                             display: 'flex', alignItems: 'center', justifyContent: 'space-between',
                                             padding: '.6rem .9rem', borderRadius: 10,
                                             background: 'var(--bg-soft, #f8fafc)', border: '1px solid var(--border)',
+                                            flexWrap: 'wrap', gap: '.5rem',
                                         }}>
                                             <div style={{ display: 'flex', alignItems: 'center', gap: '.65rem' }}>
                                                 <div style={{ width: 36, height: 36, borderRadius: 8, background: '#dbeafe', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -303,7 +309,7 @@ function CreateClassPanel({ profile, students, attendance, onClose, onSubmitted 
                                                     </div>
                                                 </div>
                                             </div>
-                                            <div style={{ display: 'flex', gap: '.4rem', alignItems: 'center' }}>
+                                            <div style={{ display: 'flex', gap: '.4rem', alignItems: 'center', flexWrap: 'wrap' }}>
                                                 <span style={{ fontSize: '.75rem', fontWeight: 600, padding: '2px 8px', borderRadius: 99, background: '#d1fae5', color: '#059669' }}>✓ {cls.present}</span>
                                                 <span style={{ fontSize: '.75rem', fontWeight: 600, padding: '2px 8px', borderRadius: 99, background: '#fee2e2', color: '#dc2626' }}>✗ {cls.absent}</span>
                                                 {cls.late > 0 && <span style={{ fontSize: '.75rem', fontWeight: 600, padding: '2px 8px', borderRadius: 99, background: '#fef9c3', color: '#d97706' }}>⏱ {cls.late}</span>}
@@ -398,22 +404,35 @@ export default function TeacherDashboard() {
     const [profile, setProfile] = useState(null);
     const [students, setStudents] = useState([]);
     const [attendance, setAttendance] = useState([]);
+    const [noticeAlert, setNoticeAlert] = useState({ unreadCount: 0, latestNotice: null });
     const [loading, setLoading] = useState(true);
     const [showCreateClass, setShowCreateClass] = useState(false);
-    const [credModal, setCredModal] = useState(null); // { name, loginId, password }
+    const [credModal, setCredModal] = useState(null); // { studentId, name, loginId, password }
+    const [sessionCreds, setSessionCreds] = useState({});
+    const [resettingCred, setResettingCred] = useState(false);
+    const [showCredPw, setShowCredPw] = useState(true);
     const [copied, setCopied] = useState('');
     const [activeTab, setActiveTab] = useState('overview');
+    const studentsPagination = usePagination(students, 10);
 
     const TABS = [
         { id: 'overview', label: 'Overview' },
         { id: 'details', label: 'My Details' },
+        { id: 'credentials', label: 'Credentials' },
     ];
 
     const fetchAll = async () => {
         try {
-            const profRes = await api.get('/teachers/me');
+            const [profRes, noticeRes] = await Promise.all([
+                api.get('/teachers/me'),
+                api.get('/notices/unread-count').catch(() => ({ data: { unreadCount: 0, latestNotice: null } }))
+            ]);
             const prof = profRes.data.data;
             setProfile(prof);
+            setNoticeAlert({
+                unreadCount: noticeRes.data?.unreadCount || 0,
+                latestNotice: noticeRes.data?.latestNotice || null
+            });
             const branchId = prof?.branch?._id || prof?.branch;
             if (branchId) {
                 const stuRes = await api.get(`/students?branch=${branchId}&limit=200`);
@@ -447,16 +466,36 @@ export default function TeacherDashboard() {
         setTimeout(() => setCopied(''), 2000);
     };
 
+    const openCredModal = (student) => {
+        const loginId = (student.userId?.loginId || student.email || '').toLowerCase();
+        setShowCredPw(true);
+        setCredModal({
+            studentId: student._id,
+            name: student.name,
+            loginId,
+            password: sessionCreds[loginId] || null,
+        });
+    };
+
     const handleRegenCred = async (studentId, studentName) => {
+        setResettingCred(true);
         try {
             const res = await api.post(`/students/${studentId}/credentials`);
-            setCredModal({ name: studentName, ...res.data.credentials });
+            const creds = res.data.credentials;
+            const loginKey = (creds?.loginId || '').toLowerCase();
+            if (creds?.password && loginKey) {
+                setSessionCreds(prev => ({ ...prev, [loginKey]: creds.password }));
+            }
+            setShowCredPw(true);
+            setCredModal({ studentId, name: studentName, ...creds });
+            toast.success('Student password reset successfully');
         } catch { toast.error('Failed to reset credentials'); }
+        finally { setResettingCred(false); }
     };
 
     useEffect(() => { fetchAll(); }, []);
 
-    if (loading) return <div className="page-loader"><PacmanLoader color="#3ecec9" /><p>Loading your dashboard...</p></div>;
+    if (loading) return <div className="page-loader"><BookStackLoader /><p>Loading your dashboard...</p></div>;
     if (!profile) return <div className="page"><p style={{ padding: '2rem' }}>Profile not found. Please contact admin.</p></div>;
 
     const recentAtt = [...attendance].slice(0, 8);
@@ -475,7 +514,11 @@ export default function TeacherDashboard() {
                             <button className="modal-close" onClick={() => setCredModal(null)}><X size={20} /></button>
                         </div>
                         <div className="modal-form">
-                            <p className="cred-note">New credentials generated. Save these — password won't be shown again.</p>
+                            <p className="cred-note">
+                                {credModal.password
+                                    ? 'Share these login credentials with the student.'
+                                    : 'Existing password is unchanged. Click Reset Password only if you want to generate a new one.'}
+                            </p>
                             <div className="cred-box">
                                 <div className="cred-row">
                                     <div><div className="cred-label">Login ID</div><div className="cred-value">{credModal.loginId}</div></div>
@@ -484,14 +527,39 @@ export default function TeacherDashboard() {
                                     </button>
                                 </div>
                                 <div className="cred-row">
-                                    <div><div className="cred-label">Password</div><div className="cred-value cred-password">{credModal.password}</div></div>
-                                    <button className="btn-icon btn-edit" onClick={() => copyText(credModal.password, 'pw')}>
-                                        {copied === 'pw' ? <CheckCircle size={16} color="#059669" /> : <Copy size={16} />}
-                                    </button>
+                                    <div>
+                                        <div className="cred-label">Password</div>
+                                        <div className={credModal.password ? 'cred-value cred-password' : 'text-muted-sm'}>
+                                            {credModal.password
+                                                ? (showCredPw ? credModal.password : '••••••••••••')
+                                                : 'Unchanged (hidden for security)'}
+                                        </div>
+                                    </div>
+                                    {credModal.password && (
+                                        <div style={{ display: 'flex', gap: 6 }}>
+                                            <button type="button" className="btn-icon btn-edit" title={showCredPw ? 'Hide Password' : 'Show Password'} onClick={() => setShowCredPw(!showCredPw)}>
+                                                {showCredPw ? <EyeOff size={16} /> : <Eye size={16} />}
+                                            </button>
+                                            <button type="button" className="btn-icon btn-edit" title="Copy Password" onClick={() => copyText(credModal.password, 'pw')}>
+                                                {copied === 'pw' ? <CheckCircle size={16} color="#059669" /> : <Copy size={16} />}
+                                            </button>
+                                        </div>
+                                    )}
                                 </div>
                             </div>
-                            <div className="modal-actions">
-                                <button className="btn-primary" style={{ width: '100%', justifyContent: 'center' }} onClick={() => setCredModal(null)}>Done</button>
+                            <div className="modal-actions" style={{ display: 'flex', gap: '.6rem' }}>
+                                {credModal.studentId && (
+                                    <button
+                                        type="button"
+                                        className="btn-secondary"
+                                        style={{ flex: 1, justifyContent: 'center' }}
+                                        disabled={resettingCred}
+                                        onClick={() => handleRegenCred(credModal.studentId, credModal.name)}
+                                    >
+                                        <RefreshCw size={15} /> {resettingCred ? 'Resetting...' : 'Reset Password'}
+                                    </button>
+                                )}
+                                <button className="btn-primary" style={{ flex: 1, justifyContent: 'center' }} onClick={() => setCredModal(null)}>Done</button>
                             </div>
                         </div>
                     </div>
@@ -500,9 +568,11 @@ export default function TeacherDashboard() {
 
             {/* Profile Header */}
             <div className="std-profile-header" style={{ background: 'linear-gradient(135deg, #064e3b 0%, #065f46 100%)' }}>
-                <div className="std-avatar" style={{ background: '#d1fae5', color: '#065f46' }}>
-                    {profile.name?.split(' ').map(n => n[0]).join('').slice(0, 2)}
-                </div>
+                <ProfileAvatar
+                    photoUrl={profile.photoUrl}
+                    name={profile.name}
+                    style={{ background: '#d1fae5', color: '#065f46' }}
+                />
                 <div className="std-profile-info">
                     <h1>{profile.name}</h1>
                     <p className="std-profile-sub">
@@ -520,6 +590,35 @@ export default function TeacherDashboard() {
             </div>
 
             {/* Tab Nav */}
+            {noticeAlert.unreadCount > 0 && (
+                <div
+                    className="alert-banner notice-blink-banner"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => navigate('/notice-board')}
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') navigate('/notice-board'); }}
+                    style={{ marginBottom: '1rem', cursor: 'pointer' }}
+                >
+                    <Megaphone size={20} color="#dc2626" />
+                    <div style={{ flex: 1 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <span className="notice-blink-pill">New Notice</span>
+                            <strong>
+                                {noticeAlert.latestNotice?.title || `${noticeAlert.unreadCount} unread announcement(s)`}
+                            </strong>
+                        </div>
+                        <p style={{ margin: '3px 0 0', fontSize: '.84rem' }}>
+                            {noticeAlert.unreadCount > 1
+                                ? `You have ${noticeAlert.unreadCount} new notices on the Notice Board.`
+                                : 'A new official notice has been posted. Click to view Notice Board.'}
+                        </p>
+                    </div>
+                    <span className="notice-banner-cta">
+                        View <ArrowRight size={14} />
+                    </span>
+                </div>
+            )}
+
             <div className="std-tab-nav">
                 {TABS.map(t => (
                     <button key={t.id} className={`std-tab-btn ${activeTab === t.id ? 'active' : ''}`} onClick={() => setActiveTab(t.id)}>
@@ -599,18 +698,19 @@ export default function TeacherDashboard() {
 
                     <div className="std-two-col">
                         {/* Students List — with credentials button */}
-                        <div className="card">
+                        <div className="card admin-table-card">
                             <div className="card-header-row">
                                 <h2 className="card-title"><Users size={18} />My Students — {profile.branch?.name}</h2>
                             </div>
                             {students.length === 0 ? (
                                 <div className="empty-state-sm">No students in your branch</div>
                             ) : (
-                                <div className="table-wrapper" style={{ maxHeight: '360px', overflowY: 'auto' }}>
-                                    <table className="mini-table">
+                                <>
+                                    <div className="table-wrapper" style={{ maxHeight: '360px', overflowY: 'auto' }}>
+                                    <table className="mini-table admin-modern-table">
                                         <thead><tr><th>Name</th><th>Roll No</th><th>Sem</th><th>Login ID</th><th>Creds</th></tr></thead>
                                         <tbody>
-                                            {students.map(s => (
+                                            {studentsPagination.paginatedItems.map(s => (
                                                 <tr key={s._id}>
                                                     <td><div className="cell-with-avatar"><div className="avatar avatar-sm">{s.name?.charAt(0)}</div>{s.name}</div></td>
                                                     <td>{s.rollNo}</td>
@@ -618,11 +718,11 @@ export default function TeacherDashboard() {
                                                     <td style={{ fontSize: '.78rem', color: 'var(--text-muted)' }}>{s.userId?.loginId || s.email || '—'}</td>
                                                     <td>
                                                         <button
-                                                            title="View/Reset Student Credentials"
-                                                            onClick={() => handleRegenCred(s._id, s.name)}
+                                                            title="View Student Credentials"
+                                                            onClick={() => openCredModal(s)}
                                                             style={{ padding: '3px 8px', borderRadius: 6, border: 'none', cursor: 'pointer', background: '#fef9c3', color: '#d97706', display: 'flex', alignItems: 'center', gap: 3, fontSize: '.72rem', fontWeight: 600 }}
                                                         >
-                                                            <Key size={12} />Reset
+                                                            <Key size={12} />View
                                                         </button>
                                                     </td>
                                                 </tr>
@@ -630,6 +730,8 @@ export default function TeacherDashboard() {
                                         </tbody>
                                     </table>
                                 </div>
+                                <TablePagination pagination={studentsPagination} />
+                                </>
                             )}
                         </div>
 
@@ -754,6 +856,11 @@ export default function TeacherDashboard() {
                         </div>
                     </DetailCard>
                 </div>
+            )}
+
+            {/* ═══════════ CREDENTIALS TAB ═══════════ */}
+            {activeTab === 'credentials' && (
+                <CredentialsTab loginId={profile.userId?.loginId || profile.email || user?.loginId} />
             )}
         </div>
     );

@@ -1,8 +1,10 @@
-import { PacmanLoader } from 'react-spinners';
+import BookStackLoader from '../components/BookStackLoader';
 import { useEffect, useState } from 'react';
 import api from '../api/axios';
 import { useAuth } from '../context/useAuth';
 import toast from 'react-hot-toast';
+import TablePagination from '../components/TablePagination';
+import { usePagination } from '../hooks/usePagination';
 import { Award, Send, CheckCircle, Filter, Users, History, Calendar, ChevronDown, ChevronUp } from 'lucide-react';
 
 const EXAM_TYPES = ['Assignment', 'Mid-Term', 'Final', 'Quiz', 'Practical', 'Other'];
@@ -133,11 +135,12 @@ export default function Marks() {
         if (filterExamType && m.examType !== filterExamType) return false;
         return true;
     });
+    const marksPagination = usePagination(filteredMarks, 10);
 
     const uniqueSubjects = [...new Set(existingMarks.map(m => m.subject))];
     const marksHistory = buildMarksHistory(existingMarks);
 
-    if (loading) return <div className="page-loader"><PacmanLoader color="#3ecec9" /><p>Loading...</p></div>;
+    if (loading) return <div className="page-loader"><BookStackLoader /><p>Loading...</p></div>;
 
     return (
         <div className="page">
@@ -328,7 +331,7 @@ export default function Marks() {
                 </div>
 
                 {/* ── RIGHT: Marks Log ── */}
-                <div className="card">
+                <div className="card admin-table-card">
                     <div className="card-header-row" style={{ marginBottom: '1rem' }}>
                         <h2 className="card-title"><Filter size={16} />Marks History</h2>
                         <span className="text-muted-sm">{filteredMarks.length} records</span>
@@ -348,7 +351,7 @@ export default function Marks() {
                         <div className="empty-state-sm">No marks recorded yet</div>
                     ) : (
                         <div className="table-wrapper" style={{ maxHeight: 480, overflowY: 'auto' }}>
-                            <table className="mini-table">
+                            <table className="mini-table admin-modern-table">
                                 <thead>
                                     <tr>
                                         <th>Student</th>
@@ -359,7 +362,7 @@ export default function Marks() {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {filteredMarks.map((m, i) => (
+                                    {marksPagination.paginatedItems.map((m, i) => (
                                         <tr key={i}>
                                             <td>
                                                 <div className="cell-with-avatar">
@@ -391,6 +394,7 @@ export default function Marks() {
                             </table>
                         </div>
                     )}
+                    {filteredMarks.length > 0 && <TablePagination pagination={marksPagination} />}
                 </div>
             </div>
         </div>

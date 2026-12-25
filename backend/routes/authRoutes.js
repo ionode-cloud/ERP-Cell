@@ -12,7 +12,8 @@ const {
     getMe,
     getSession,
     forgotPassword,
-    resetPassword
+    resetPassword,
+    changePassword
 } = require('../controllers/authController');
 const { protect } = require('../middleware/authMiddleware');
 const { authLimiter } = require('../middleware/securityMiddleware');
@@ -29,5 +30,6 @@ router.get('/session', getSession);
 router.get('/me', protect, getMe);
 router.post('/forgot-password', authLimiter, forgotPassword);
 router.put('/reset-password/:resettoken', authLimiter, resetPassword);
+router.put('/change-password', protect, authLimiter, changePassword);
 
 module.exports = router;

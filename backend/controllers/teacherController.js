@@ -132,7 +132,7 @@ const createTeacher = async (req, res) => {
             return res.status(400).json({ success: false, message: 'Selected branch not found' });
         }
 
-        const plainPassword = generateStrongPassword();
+        const plainPassword = generateStrongPassword(payload.name);
         const user = await User.create({
             name: payload.name,
             loginId: normalizedEmail,
@@ -226,9 +226,10 @@ const regenerateCredentials = async (req, res) => {
             return res.status(404).json({ success: false, message: 'Teacher not found' });
         }
 
-        const newPassword = generateStrongPassword();
         const user = await User.findById(teacher.userId);
         if (!user) return res.status(404).json({ success: false, message: 'User account not found' });
+
+        const newPassword = generateStrongPassword(teacher.name || user.name);
 
         user.password = newPassword;
         user.failedLoginAttempts = 0;

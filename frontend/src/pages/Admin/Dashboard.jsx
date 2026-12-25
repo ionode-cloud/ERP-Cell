@@ -1,39 +1,38 @@
-import { PacmanLoader } from 'react-spinners';
+import BookStackLoader from '../../components/BookStackLoader';
 import { useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../../context/useAuth';
 import api from '../../api/axios';
 import toast from 'react-hot-toast';
+import TablePagination from '../../components/TablePagination';
+import { usePagination } from '../../hooks/usePagination';
 import {
-    ComposedChart, BarChart, Bar, Line, XAxis, YAxis, CartesianGrid, Tooltip,
-    ResponsiveContainer, PieChart, Pie, Cell, Legend
+    ComposedChart, AreaChart, Area,
+    Bar, Line, XAxis, YAxis, CartesianGrid, Tooltip,
+    ResponsiveContainer, Cell
 } from 'recharts';
 import { Users, GraduationCap, BookOpen, IndianRupee, TrendingUp } from 'lucide-react';
 
-const CHART_COLORS = ['#4f46e5', '#0891b2', '#059669', '#dc2626', '#d97706', '#7c3aed', '#db2777'];
+const DASH_COLORS = ['#f15a24', '#f7b731', '#10d998', '#fb923c', '#34d399', '#f59e0b'];
+const BAR_PALETTE = ['#f15a24', '#f7b731', '#10d998'];
 
-function StatCard({ icon: Icon, label, value, color, sub }) {
+function KpiCard({ icon, label, value, sub, variant }) {
     return (
-        <div className="stat-card">
-            <div className="stat-icon" style={{ background: color }}>
-                <Icon size={24} color="#fff" />
+        <div className={`dash-kpi-card dash-kpi-${variant}`}>
+            <svg className="dash-kpi-wave" viewBox="0 0 320 90" preserveAspectRatio="none" aria-hidden="true">
+                <path d="M0,56 C70,22 140,86 225,40 C268,17 298,28 320,16 L320,90 L0,90 Z" fill="rgba(255,255,255,0.12)" />
+                <path d="M0,72 C95,46 175,92 255,58 C285,45 305,48 320,38 L320,90 L0,90 Z" fill="rgba(255,255,255,0.09)" />
+            </svg>
+            <div className="dash-kpi-icon">
+                {icon}
             </div>
-            <div>
-                <div className="stat-value">{value}</div>
-                <div className="stat-label">{label}</div>
-                {sub && <div style={{ fontSize: '.72rem', color: 'var(--text-muted)', marginTop: 2 }}>{sub}</div>}
+            <div className="dash-kpi-content">
+                <div className="dash-kpi-value">{value}</div>
+                <div className="dash-kpi-label">{label}</div>
+                {sub && <div className="dash-kpi-sub">{sub}</div>}
             </div>
         </div>
     );
-}
-
-const RADIAN = Math.PI / 180;
-function PieLabel({ cx, cy, midAngle, innerRadius, outerRadius, percent }) {
-    if (percent < 0.06) return null;
-    const r = innerRadius + (outerRadius - innerRadius) * 0.5;
-    const x = cx + r * Math.cos(-midAngle * RADIAN);
-    const y = cy + r * Math.sin(-midAngle * RADIAN);
-    return <text x={x} y={y} fill="#fff" textAnchor="middle" dominantBaseline="central" fontSize={12} fontWeight={700}>{`${(percent * 100).toFixed(0)}%`}</text>;
 }
 
 export default function Dashboard() {
@@ -45,6 +44,7 @@ export default function Dashboard() {
     const [branchCapacity, setBranchCapacity] = useState([]);
     const [branches, setBranches] = useState([]);
     const [loading, setLoading] = useState(true);
+    const branchTablePagination = usePagination(branches, 5);
 
     useEffect(() => {
         const fetchData = async () => {
@@ -91,157 +91,217 @@ export default function Dashboard() {
         fetchData();
     }, [user]);
 
-    if (loading) return <div className="page-loading"><PacmanLoader color="#3ecec9" /></div>;
+    if (loading) return <div className="page-loading"><BookStackLoader /></div>;
     if (user?.role === 'student') return <Navigate to="/student-dashboard" replace />;
     if (user?.role === 'teacher') return <Navigate to="/teacher-dashboard" replace />;
 
+    const totalSeatCapacity = branchCapacity.reduce((s, b) => s + (b.capacity || 0), 0);
+
+    const collectionRatePct = stats?.totalFees > 0
+        ? Math.round(((stats.revenue || 0) / stats.totalFees) * 100)
+        : 0;
+
     return (
-        <div className="page">
+        <div className="page dash-page">
             <div className="page-header">
                 <div>
                     <h1 className="page-title">Admin Dashboard</h1>
-                    <p className="page-subtitle">Welcome back, {user?.name}! Here's what's happening today.</p>
+                    <p className="page-subtitle">Welcome back, {user?.name}! Here&apos;s what&apos;s happening today.</p>
                 </div>
             </div>
 
             {user?.role === 'admin' && stats && (
                 <>
-                    {/* Stat Cards */}
-                    <div className="stats-grid">
-                        <StatCard icon={GraduationCap} label="Total Students" value={stats.students ?? '—'} color="#4f46e5" sub={`across ${stats.branches} branches`} />
-                        <StatCard icon={Users} label="Total Teachers" value={stats.teachers ?? '—'} color="#0891b2" />
-                        <StatCard icon={BookOpen} label="Branches" value={stats.branches ?? '—'} color="#059669" />
-                        <StatCard icon={IndianRupee} label="Revenue Collected" value={`₹${(stats.revenue || 0).toLocaleString()}`} color="#dc2626" sub={`₹${(stats.pending || 0).toLocaleString()} pending`} />
+                    {/* Top 4 Gradient KPI Cards */}
+                    <div className="dash-kpi-grid">
+                        <KpiCard
+                            variant="blue"
+                            icon={<GraduationCap size={21} color="#fff" />}
+                            label="Total Students"
+                            value={(stats.students ?? 0).toLocaleString()}
+                            sub={`Across ${stats.branches} branches`}
+                        />
+                        <KpiCard
+                            variant="green"
+                            icon={<Users size={21} color="#fff" />}
+                            label="Total Teachers"
+                            value={(stats.teachers ?? 0).toLocaleString()}
+                            sub="Active faculty members"
+                        />
+                        <KpiCard
+                            variant="amber"
+                            icon={<BookOpen size={21} color="#fff" />}
+                            label="Branches"
+                            value={(stats.branches ?? 0).toLocaleString()}
+                            sub={`${totalSeatCapacity.toLocaleString()} total seats`}
+                        />
+                        <KpiCard
+                            variant="purple"
+                            icon={<IndianRupee size={21} color="#fff" />}
+                            label="Revenue Collected"
+                            value={`₹${(stats.revenue || 0).toLocaleString()}`}
+                            sub={`₹${(stats.pending || 0).toLocaleString()} pending`}
+                        />
                     </div>
 
-                    {/* Row 1: Monthly Revenue (Bar + Line) & Students by Branch (Donut) */}
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.25rem', marginBottom: '1.25rem' }}>
-                        {/* Monthly Revenue Composed Chart */}
-                        <div className="card">
-                            <div className="card-header-row" style={{ marginBottom: '1rem' }}>
-                                <h2 className="card-title"><TrendingUp size={18} />Monthly Revenue</h2>
-                                <span className="text-muted-sm">₹{(stats.revenue || 0).toLocaleString()} total</span>
+                    {/* Charts Row: Students by Branch (Gradient Wave Line) & Monthly Revenue (Rounded Pill Vertical Bars) */}
+                    <div className="dash-row-mid">
+                        {/* Students by Branch */}
+                        <div className="card dash-panel dash-panel-flex">
+                            <div className="dash-panel-head">
+                                <div>
+                                    <h2 className="dash-panel-title"><TrendingUp size={17} color="#f15a24" />Students by Branch</h2>
+                                    <p className="dash-panel-sub">Department enrollment wave</p>
+                                </div>
+                                <div className="dash-head-pills">
+                                    <span className="dash-pill dash-pill-coral">{stats.students} Students</span>
+                                    <span className="dash-pill">{stats.branches} Branches</span>
+                                </div>
                             </div>
-                            {revenue.length > 0 ? (
-                                <ResponsiveContainer width="100%" height={235}>
-                                    <ComposedChart data={revenue}>
-                                        <defs>
-                                            <linearGradient id="revBarGrad" x1="0" y1="0" x2="0" y2="1">
-                                                <stop offset="0%" stopColor="#4f46e5" stopOpacity={0.9} />
-                                                <stop offset="100%" stopColor="#818cf8" stopOpacity={0.55} />
-                                            </linearGradient>
-                                        </defs>
-                                        <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                                        <XAxis dataKey="month" tick={{ fontSize: 11 }} />
-                                        <YAxis tick={{ fontSize: 11 }} tickFormatter={v => `₹${(v / 1000).toFixed(0)}k`} />
-                                        <Tooltip formatter={v => [`₹${Number(v).toLocaleString()}`, 'Revenue']} />
-                                        <Legend wrapperStyle={{ fontSize: 12 }} />
-                                        <Bar dataKey="amount" name="Monthly Revenue" fill="url(#revBarGrad)" radius={[6, 6, 0, 0]} barSize={28} />
-                                        <Line type="monotone" dataKey="amount" name="Trend" stroke="#0891b2" strokeWidth={2.5} dot={{ r: 4, fill: '#0891b2' }} activeDot={{ r: 6 }} />
-                                    </ComposedChart>
-                                </ResponsiveContainer>
-                            ) : (
-                                <div className="empty-state-sm">No payment records yet</div>
-                            )}
-                        </div>
 
-                        {/* Students per Branch Donut */}
-                        <div className="card">
-                            <div className="card-header-row" style={{ marginBottom: '1rem' }}>
-                                <h2 className="card-title"><GraduationCap size={18} />Students by Branch</h2>
-                                <span className="text-muted-sm">{stats.students} total</span>
-                            </div>
                             {branchStudents.length > 0 ? (
-                                <ResponsiveContainer width="100%" height={235}>
-                                    <PieChart>
-                                        <Pie
-                                            data={branchStudents}
-                                            dataKey="students"
-                                            nameKey="name"
-                                            cx="50%" cy="50%"
-                                            innerRadius={52}
-                                            outerRadius={86}
-                                            paddingAngle={3}
-                                            labelLine={false}
-                                            label={PieLabel}
-                                        >
-                                            {branchStudents.map((_, i) => (
-                                                <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
-                                            ))}
-                                        </Pie>
-                                        <text x="50%" y="44%" textAnchor="middle" dominantBaseline="central" fontSize={18} fontWeight={700} fill="#1e293b">
-                                            {stats.students}
-                                        </text>
-                                        <text x="50%" y="53%" textAnchor="middle" dominantBaseline="central" fontSize={11} fill="#64748b">
-                                            Students
-                                        </text>
-                                        <Tooltip formatter={(v, n) => [v, n]} />
-                                        <Legend iconType="circle" iconSize={10} wrapperStyle={{ fontSize: 12 }} />
-                                    </PieChart>
-                                </ResponsiveContainer>
+                                <div className="dash-chart-area">
+                                    <ResponsiveContainer width="100%" height={235}>
+                                        <AreaChart data={branchStudents} margin={{ top: 14, right: 18, left: -14, bottom: 4 }}>
+                                            <defs>
+                                                <linearGradient id="infoWaveStroke" x1="0" y1="0" x2="1" y2="0">
+                                                    <stop offset="0%" stopColor="#f15a24" />
+                                                    <stop offset="50%" stopColor="#f7b731" />
+                                                    <stop offset="100%" stopColor="#10d998" />
+                                                </linearGradient>
+                                                <linearGradient id="infoWaveFill" x1="0" y1="0" x2="1" y2="1">
+                                                    <stop offset="0%" stopColor="#f15a24" stopOpacity={0.34} />
+                                                    <stop offset="55%" stopColor="#f7b731" stopOpacity={0.26} />
+                                                    <stop offset="100%" stopColor="#10d998" stopOpacity={0.24} />
+                                                </linearGradient>
+                                            </defs>
+                                            <CartesianGrid vertical={false} stroke="#eef2f7" strokeDasharray="4 4" />
+                                            <XAxis
+                                                dataKey="name"
+                                                axisLine={false}
+                                                tickLine={false}
+                                                tick={{ fontSize: 12, fill: '#64748b', fontWeight: 500 }}
+                                                interval="preserveStartEnd"
+                                            />
+                                            <YAxis
+                                                axisLine={false}
+                                                tickLine={false}
+                                                allowDecimals={false}
+                                                tick={{ fontSize: 11, fill: '#94a3b8' }}
+                                                width={40}
+                                            />
+                                            <Tooltip
+                                                cursor={{ stroke: '#cbd5e1', strokeDasharray: '4 4' }}
+                                                formatter={(v) => [`${v} students`, 'Enrolled']}
+                                            />
+                                            <Area
+                                                type="monotone"
+                                                dataKey="students"
+                                                name="Students"
+                                                stroke="url(#infoWaveStroke)"
+                                                strokeWidth={3}
+                                                fill="url(#infoWaveFill)"
+                                                dot={{ r: 5, fill: '#ffffff', stroke: '#f15a24', strokeWidth: 2.5 }}
+                                                activeDot={{ r: 7, fill: '#f15a24', stroke: '#ffffff', strokeWidth: 2 }}
+                                            />
+                                        </AreaChart>
+                                    </ResponsiveContainer>
+                                </div>
                             ) : (
                                 <div className="empty-state-sm">No student data</div>
                             )}
                         </div>
-                    </div>
 
-                    {/* Row 2: Stacked Fee Collection & New Seat Capacity vs Enrolled */}
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.25rem', marginBottom: '1.25rem' }}>
-                        {/* Stacked Fee Breakdown by Branch */}
-                        <div className="card">
-                            <div className="card-header-row" style={{ marginBottom: '1rem' }}>
-                                <h2 className="card-title"><IndianRupee size={18} />Fee Collection by Branch</h2>
-                                <span className="text-muted-sm">Stacked Breakdown</span>
+                        {/* Monthly Revenue */}
+                        <div className="card dash-panel dash-panel-flex">
+                            <div className="dash-panel-head">
+                                <div>
+                                    <h2 className="dash-panel-title"><TrendingUp size={17} color="#f7b731" />Monthly Revenue</h2>
+                                    <p className="dash-panel-sub">Total Collected <strong style={{ color: '#f15a24' }}>₹{(stats.revenue || 0).toLocaleString()}</strong></p>
+                                </div>
+                                <div className="dash-inline-legend">
+                                    <span><i style={{ background: '#f15a24' }} />Revenue</span>
+                                    <span><i style={{ background: '#10d998' }} />Trend</span>
+                                </div>
                             </div>
-                            {branchFees.length > 0 ? (
-                                <ResponsiveContainer width="100%" height={240}>
-                                    <BarChart data={branchFees}>
-                                        <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                                        <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                                        <YAxis tick={{ fontSize: 11 }} tickFormatter={v => `₹${(v / 1000).toFixed(0)}k`} />
-                                        <Tooltip formatter={v => [`₹${Number(v).toLocaleString()}`, '']} />
-                                        <Legend wrapperStyle={{ fontSize: 12 }} />
-                                        <Bar dataKey="collected" name="Collected" stackId="fees" fill="#059669" radius={[0, 0, 0, 0]} />
-                                        <Bar dataKey="pending" name="Pending" stackId="fees" fill="#f59e0b" radius={[4, 4, 0, 0]} />
-                                    </BarChart>
-                                </ResponsiveContainer>
-                            ) : (
-                                <div className="empty-state-sm">No branch fee data</div>
-                            )}
-                        </div>
 
-                        {/* New Graph: Seat Capacity vs Enrolled Students by Branch */}
-                        <div className="card">
-                            <div className="card-header-row" style={{ marginBottom: '1rem' }}>
-                                <h2 className="card-title"><BookOpen size={18} />Seat Capacity vs Enrolled</h2>
-                                <span className="text-muted-sm">Branch Utilization</span>
-                            </div>
-                            {branchCapacity.length > 0 ? (
-                                <ResponsiveContainer width="100%" height={240}>
-                                    <BarChart data={branchCapacity} barGap={6}>
-                                        <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                                        <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                                        <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
-                                        <Tooltip />
-                                        <Legend wrapperStyle={{ fontSize: 12 }} />
-                                        <Bar dataKey="enrolled" name="Enrolled Students" fill="#4f46e5" radius={[4, 4, 0, 0]} />
-                                        <Bar dataKey="capacity" name="Total Seats" fill="#cbd5e1" radius={[4, 4, 0, 0]} />
-                                    </BarChart>
-                                </ResponsiveContainer>
+                            {revenue.length > 0 ? (
+                                <div className="dash-chart-area">
+                                    <ResponsiveContainer width="100%" height={225}>
+                                        <ComposedChart data={revenue} margin={{ top: 10, right: 10, left: -12, bottom: 2 }}>
+                                            <CartesianGrid vertical={false} stroke="#eef2f7" strokeDasharray="4 4" />
+                                            <XAxis
+                                                dataKey="month"
+                                                axisLine={false}
+                                                tickLine={false}
+                                                tick={{ fontSize: 11, fill: '#94a3b8' }}
+                                                interval="preserveStartEnd"
+                                            />
+                                            <YAxis
+                                                axisLine={false}
+                                                tickLine={false}
+                                                tick={{ fontSize: 11, fill: '#94a3b8' }}
+                                                width={48}
+                                                tickFormatter={v => `₹${(v / 1000).toFixed(0)}k`}
+                                            />
+                                            <Tooltip
+                                                cursor={{ fill: 'rgba(241, 90, 36, 0.05)' }}
+                                                formatter={v => [`₹${Number(v).toLocaleString()}`, 'Revenue']}
+                                            />
+                                            <Bar dataKey="amount" name="Monthly Revenue" barSize={12} radius={[8, 8, 8, 8]}>
+                                                {revenue.map((_, idx) => (
+                                                    <Cell key={idx} fill={BAR_PALETTE[idx % BAR_PALETTE.length]} />
+                                                ))}
+                                            </Bar>
+                                            <Line
+                                                type="monotone"
+                                                dataKey="amount"
+                                                name="Trend"
+                                                stroke="#10d998"
+                                                strokeWidth={2.5}
+                                                dot={{ r: 4, fill: '#fff', stroke: '#10d998', strokeWidth: 2 }}
+                                                activeDot={{ r: 5.5, fill: '#10d998' }}
+                                            />
+                                        </ComposedChart>
+                                    </ResponsiveContainer>
+                                </div>
                             ) : (
-                                <div className="empty-state-sm">No branch capacity data</div>
+                                <div className="empty-state-sm" style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                    No payment records yet
+                                </div>
                             )}
+
+                            <div className="dash-summary-pills">
+                                <div className="dash-sum-pill dash-sum-mint">
+                                    <span className="dash-sum-ring">{collectionRatePct}%</span>
+                                    <div>
+                                        <div className="dash-sum-lbl">Collected</div>
+                                        <div className="dash-sum-val">₹{(stats.revenue || 0).toLocaleString()}</div>
+                                    </div>
+                                </div>
+                                <div className="dash-sum-pill dash-sum-coral">
+                                    <span className="dash-sum-ring">{Math.max(0, 100 - collectionRatePct)}%</span>
+                                    <div>
+                                        <div className="dash-sum-lbl">Pending</div>
+                                        <div className="dash-sum-val">₹{(stats.pending || 0).toLocaleString()}</div>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
                     </div>
 
                     {/* Branch Summary Table */}
                     {branches.length > 0 && (
-                        <div className="card">
-                            <div className="card-header-row" style={{ marginBottom: '.75rem' }}>
-                                <h2 className="card-title"><BookOpen size={18} />Branch Overview</h2>
+                        <div className="card dash-panel">
+                            <div className="dash-panel-head" style={{ marginBottom: '.85rem' }}>
+                                <div>
+                                    <h2 className="dash-panel-title"><BookOpen size={17} color="#6d28d9" />Branch Overview</h2>
+                                    <p className="dash-panel-sub">Department-wise students, faculty and fee status</p>
+                                </div>
+                                <span className="dash-pill">{branches.length} Departments</span>
                             </div>
                             <div className="table-wrapper">
-                                <table className="mini-table">
+                                <table className="mini-table dash-table">
                                     <thead>
                                         <tr>
                                             <th>Branch</th>
@@ -254,23 +314,40 @@ export default function Dashboard() {
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {branches.map((b, i) => {
+                                        {branchTablePagination.paginatedItems.map((b, i) => {
                                             const feeData = branchFees.find(f => f.name === b.name) || {};
+                                            const dotColor = DASH_COLORS[i % DASH_COLORS.length];
                                             return (
                                                 <tr key={i}>
-                                                    <td style={{ fontWeight: 600 }}>{b.name}</td>
-                                                    <td><span className="badge badge-sm" style={{ background: '#dbeafe', color: '#1e40af' }}>{b.code}</span></td>
+                                                    <td>
+                                                        <div className="dash-table-branch">
+                                                            <span className="dash-table-avatar" style={{ background: `${dotColor}1a`, color: dotColor }}>
+                                                                {(b.name || 'B').charAt(0).toUpperCase()}
+                                                            </span>
+                                                            <span style={{ fontWeight: 600, color: '#0f172a' }}>{b.name}</span>
+                                                        </div>
+                                                    </td>
+                                                    <td><span className="badge badge-sm" style={{ background: '#eff6ff', color: '#2563eb' }}>{b.code}</span></td>
                                                     <td>{b.studentCount ?? 0}</td>
                                                     <td>{b.teacherCount ?? 0}</td>
                                                     <td>{(feeData.totalFees || 0).toLocaleString()}</td>
-                                                    <td style={{ color: '#059669', fontWeight: 600 }}>{(feeData.collected || 0).toLocaleString()}</td>
-                                                    <td style={{ color: feeData.pending > 0 ? '#dc2626' : '#059669', fontWeight: 600 }}>{(feeData.pending || 0).toLocaleString()}</td>
+                                                    <td>
+                                                        <span className="dash-amt-pill dash-amt-green">
+                                                            ₹{(feeData.collected || 0).toLocaleString()}
+                                                        </span>
+                                                    </td>
+                                                    <td>
+                                                        <span className={`dash-amt-pill ${feeData.pending > 0 ? 'dash-amt-red' : 'dash-amt-green'}`}>
+                                                            ₹{(feeData.pending || 0).toLocaleString()}
+                                                        </span>
+                                                    </td>
                                                 </tr>
                                             );
                                         })}
                                     </tbody>
                                 </table>
                             </div>
+                            <TablePagination pagination={branchTablePagination} />
                         </div>
                     )}
                 </>

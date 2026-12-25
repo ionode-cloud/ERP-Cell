@@ -1,8 +1,10 @@
-import { PacmanLoader } from 'react-spinners';
+import BookStackLoader from '../components/BookStackLoader';
 import { useEffect, useState } from 'react';
 import api from '../api/axios';
 import toast from 'react-hot-toast';
 import { IndianRupee, CheckCircle, Clock } from 'lucide-react';
+import TablePagination from '../components/TablePagination';
+import { usePagination } from '../hooks/usePagination';
 
 export default function MyFees() {
     const [fee, setFee] = useState(null);
@@ -15,30 +17,31 @@ export default function MyFees() {
             .finally(() => setLoading(false));
     }, []);
 
-    if (loading) return <div className="page-loading"><PacmanLoader color="#3ecec9" /></div>;
-    if (!fee) return <div className="page"><div className="empty-state">No fee record found.</div></div>;
-
-    const paid = fee.paidAmount || 0;
-    const total = fee.totalAmount || 0;
-    const balance = fee.dueAmount !== undefined ? fee.dueAmount : (total - paid);
-    const pct = total > 0 ? Math.min(100, Math.round((paid / total) * 100)) : 0;
-
     // Merge payments and charges into a single sorted history
-    const payments = (fee.payments || []).map(p => ({
+    const payments = (fee?.payments || []).map(p => ({
         date: p.date,
         amount: p.amount,
         type: 'payment',
         method: p.method || 'Cash',
         description: p.remarks || p.description || '—',
     }));
-    const charges = (fee.charges || []).map(c => ({
+    const charges = (fee?.charges || []).map(c => ({
         date: c.date,
         amount: c.amount,
         type: 'charge',
         method: 'Branch Fee',
-        description: c.description || 'Additional branch fee',
+        description: c.description || c.remarks || 'Additional branch fee',
     }));
     const history = [...payments, ...charges].sort((a, b) => new Date(b.date) - new Date(a.date));
+    const historyPagination = usePagination(history, 10);
+
+    if (loading) return <div className="page-loading"><BookStackLoader /></div>;
+    if (!fee) return <div className="page"><div className="empty-state">No fee record found.</div></div>;
+
+    const paid = fee.paidAmount || 0;
+    const total = fee.totalAmount || 0;
+    const balance = fee.dueAmount !== undefined ? fee.dueAmount : (total - paid);
+    const pct = total > 0 ? Math.min(100, Math.round((paid / total) * 100)) : 0;
 
     return (
         <div className="page">
@@ -71,10 +74,10 @@ export default function MyFees() {
             </div>
 
             {history.length > 0 && (
-                <div className="card">
+                <div className="card admin-table-card">
                     <h3 style={{ marginBottom: '1rem' }}>Fee History</h3>
                     <div className="table-wrapper">
-                        <table className="data-table">
+                        <table className="data-table admin-modern-table">
                             <thead>
                                 <tr>
                                     <th>#</th>
@@ -86,9 +89,9 @@ export default function MyFees() {
                                 </tr>
                             </thead>
                             <tbody>
-                                {history.map((h, i) => (
+                                {historyPagination.paginatedItems.map((h, i) => (
                                     <tr key={i}>
-                                        <td>{i + 1}</td>
+                                        <td>{historyPagination.startIndex + i + 1}</td>
                                         <td>
                                             <span style={{
                                                 fontSize: '.75rem', fontWeight: 700,
@@ -110,6 +113,7 @@ export default function MyFees() {
                             </tbody>
                         </table>
                     </div>
+                    <TablePagination pagination={historyPagination} />
                 </div>
             )}
 

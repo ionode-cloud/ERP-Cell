@@ -1,8 +1,10 @@
-import { PacmanLoader } from 'react-spinners';
+import BookStackLoader from '../../components/BookStackLoader';
 import { useEffect, useState } from 'react';
 import api from '../../api/axios';
 import toast from 'react-hot-toast';
 import { Plus, Edit2, Trash2, X } from 'lucide-react';
+import TablePagination from '../../components/TablePagination';
+import { usePagination } from '../../hooks/usePagination';
 
 const emptyForm = { name: '', code: '', description: '', totalFee: '' };
 
@@ -13,6 +15,7 @@ export default function Branches() {
     const [editId, setEditId] = useState(null);
     const [form, setForm] = useState(emptyForm);
     const [saving, setSaving] = useState(false);
+    const pagination = usePagination(branches, 10);
 
     const fetchBranches = async () => {
         try { const res = await api.get('/branches'); setBranches(res.data.data || []); }
@@ -63,28 +66,65 @@ export default function Branches() {
                 <button className="btn-primary" onClick={openAdd}><Plus size={18} />Add Branch</button>
             </div>
 
-            {loading ? <div className="page-loading"><PacmanLoader color="#3ecec9" /></div> : (
-                <div className="branch-grid">
-                    {branches.length === 0 && <div className="empty-state">No branches yet. Add one!</div>}
-                    {branches.map(b => (
-                        <div key={b._id} className="branch-card">
-                            <div className="branch-icon">{b.code || b.name?.charAt(0)}</div>
-                            <div className="branch-info">
-                                <h3>{b.name}</h3>
-                                {b.code && <span className="badge">{b.code}</span>}
-                                {b.description && <p>{b.description}</p>}
-                                {(b.feeStructure?.totalFee !== undefined) && (
-                                    <p className="branch-fee">Total Fee: ₹{Number(b.feeStructure.totalFee).toLocaleString()}</p>
+            <div className="card admin-table-card">
+                {loading ? <div className="table-loading"><BookStackLoader /></div> : (
+                    <div className="table-wrapper">
+                        <table className="data-table admin-modern-table">
+                            <thead>
+                                <tr>
+                                    <th>Branch</th>
+                                    <th>Code</th>
+                                    <th>Description</th>
+                                    <th>Total Fee</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {branches.length === 0 ? (
+                                    <tr><td colSpan={5} className="empty-row">No branches yet. Add one!</td></tr>
+                                ) : (
+                                    pagination.paginatedItems.map((b, i) => {
+                                        const colors = ['#2563eb', '#059669', '#f59e0b', '#f15a24', '#6d28d9'];
+                                        const accent = colors[i % colors.length];
+                                        return (
+                                            <tr key={b._id}>
+                                                <td>
+                                                    <div className="cell-with-avatar">
+                                                        <div className="avatar" style={{ background: `${accent}1a`, color: accent }}>
+                                                            {(b.name || 'B').charAt(0).toUpperCase()}
+                                                        </div>
+                                                        <span style={{ fontWeight: 600 }}>{b.name}</span>
+                                                    </div>
+                                                </td>
+                                                <td>
+                                                    {b.code
+                                                        ? <span className="badge badge-sm" style={{ background: '#eff6ff', color: '#2563eb' }}>{b.code}</span>
+                                                        : '—'}
+                                                </td>
+                                                <td className="text-muted-sm">{b.description || '—'}</td>
+                                                <td>
+                                                    {b.feeStructure?.totalFee !== undefined ? (
+                                                        <span className="branch-fee" style={{ marginTop: 0 }}>
+                                                            ₹{Number(b.feeStructure.totalFee).toLocaleString()}
+                                                        </span>
+                                                    ) : '—'}
+                                                </td>
+                                                <td>
+                                                    <div className="action-btns">
+                                                        <button className="btn-icon btn-edit" title="Edit Branch" onClick={() => openEdit(b)}><Edit2 size={15} /></button>
+                                                        <button className="btn-icon btn-delete" title="Delete Branch" onClick={() => handleDelete(b._id)}><Trash2 size={15} /></button>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })
                                 )}
-                            </div>
-                            <div className="branch-actions">
-                                <button className="btn-icon btn-edit" onClick={() => openEdit(b)}><Edit2 size={15} /></button>
-                                <button className="btn-icon btn-delete" onClick={() => handleDelete(b._id)}><Trash2 size={15} /></button>
-                            </div>
-                        </div>
-                    ))}
-                </div>
-            )}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+                {!loading && <TablePagination pagination={pagination} />}
+            </div>
 
             {modal && (
                 <div className="modal-overlay" onClick={closeModal}>

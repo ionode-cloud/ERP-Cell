@@ -1,8 +1,10 @@
-import { PacmanLoader } from 'react-spinners';
+import BookStackLoader from '../components/BookStackLoader';
 import { useEffect, useState } from 'react';
 import api from '../api/axios';
 import toast from 'react-hot-toast';
 import { Calendar, Users, BarChart2, History, CheckCircle, XCircle, Clock, Edit2, Trash2, Save, X } from 'lucide-react';
+import TablePagination from '../components/TablePagination';
+import { usePagination } from '../hooks/usePagination';
 
 const STATUS_COLOR = { Present: '#059669', Absent: '#dc2626', Late: '#d97706' };
 const STATUS_BG = { Present: '#d1fae5', Absent: '#fee2e2', Late: '#fef9c3' };
@@ -238,6 +240,7 @@ export default function Attendance() {
         const pct = total > 0 ? Math.round((present / total) * 100) : null;
         return { ...s, total, present, absent, late, pct };
     }).sort((a, b) => (a.pct ?? -1) - (b.pct ?? -1));
+    const reportPagination = usePagination(studentStats, 10);
 
     const sessions = groupSessions(histRecords);
 
@@ -247,7 +250,7 @@ export default function Attendance() {
         { key: 'report', label: '📊 Report' },
     ];
 
-    if (loading) return <div className="page-loading"><PacmanLoader color="#3ecec9" /></div>;
+    if (loading) return <div className="page-loading"><BookStackLoader /></div>;
 
     return (
         <div className="page">
@@ -356,14 +359,14 @@ export default function Attendance() {
                         <select
                             value={histBranch}
                             onChange={e => setHistBranch(e.target.value)}
-                            style={{ marginLeft: 'auto', minWidth: 200, height: 36, borderRadius: 8, border: '1.5px solid var(--border)', padding: '0 .75rem', fontSize: '.875rem' }}
+                            className="att-branch-filter"
                         >
                             <option value="">All Branches</option>
                             {branches.map(b => <option key={b._id} value={b._id}>{b.name}</option>)}
                         </select>
                     </div>
 
-                    {histLoading ? <div className="table-loading"><PacmanLoader color="#3ecec9" /></div>
+                    {histLoading ? <div className="table-loading"><BookStackLoader /></div>
                         : sessions.length === 0 ? <div className="empty-state-sm">No class sessions found.</div>
                             : (
                                 <>
@@ -433,19 +436,19 @@ export default function Attendance() {
 
             {/* ── REPORT ── */}
             {tab === 'report' && (
-                <div className="card">
+                <div className="card admin-table-card">
                     <div style={{ display: 'flex', gap: '1rem', marginBottom: '1.25rem', alignItems: 'center', flexWrap: 'wrap' }}>
                         <h2 className="card-title" style={{ margin: 0 }}><BarChart2 size={18} />Attendance Report</h2>
                         <select
                             value={reportBranch} onChange={e => setReportBranch(e.target.value)}
-                            style={{ marginLeft: 'auto', minWidth: 200, height: 36, borderRadius: 8, border: '1.5px solid var(--border)', padding: '0 .75rem', fontSize: '.875rem' }}
+                            className="att-branch-filter"
                         >
                             <option value="">All Branches</option>
                             {branches.map(b => <option key={b._id} value={b._id}>{b.name}</option>)}
                         </select>
                     </div>
 
-                    {reportLoading ? <div className="table-loading"><PacmanLoader color="#3ecec9" /></div>
+                    {reportLoading ? <div className="table-loading"><BookStackLoader /></div>
                         : studentStats.length === 0 ? <div className="empty-state-sm">No data found.</div>
                             : (
                                 <>
@@ -463,12 +466,12 @@ export default function Attendance() {
                                         ))}
                                     </div>
                                     <div className="table-wrapper">
-                                        <table className="data-table">
+                                        <table className="data-table admin-modern-table">
                                             <thead>
                                                 <tr><th>Student</th><th>Roll No</th><th>Branch</th><th>Classes</th><th>Present</th><th>Absent</th><th>Late</th><th>Attendance %</th></tr>
                                             </thead>
                                             <tbody>
-                                                {studentStats.map(s => (
+                                                {reportPagination.paginatedItems.map(s => (
                                                     <tr key={s._id}>
                                                         <td><div className="cell-with-avatar"><div className="avatar avatar-sm">{s.name?.charAt(0)}</div>{s.name}</div></td>
                                                         <td>{s.rollNo}</td>
@@ -494,6 +497,7 @@ export default function Attendance() {
                                             </tbody>
                                         </table>
                                     </div>
+                                    <TablePagination pagination={reportPagination} />
                                 </>
                             )}
                 </div>

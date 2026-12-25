@@ -212,6 +212,14 @@ const verifyMfaLogin = async (req, res) => {
         if (!user || !user.isActive || !user.mfaEnabled || !user.mfaSecret) {
             return res.status(401).json({ success: false, message: 'Invalid MFA state' });
         }
+        if (user.lockUntil && user.lockUntil > Date.now()) {
+            res.clearCookie('mfa_pending', getCookieOptions({ path: '/api/auth' }));
+            const minutesLeft = Math.ceil((user.lockUntil - Date.now()) / 60000);
+            return res.status(423).json({
+                success: false,
+                message: `Account temporarily locked due to failed attempts. Try again in ${minutesLeft} minute(s).`
+            });
+        }
         if ((decoded.tokenVersion ?? 0) !== (user.tokenVersion ?? 0)) {
             return res.status(401).json({ success: false, message: 'Session invalidated. Please login again.' });
         }
@@ -232,7 +240,24 @@ const verifyMfaLogin = async (req, res) => {
         }
 
         if (!verified) {
+            user.failedLoginAttempts = (user.failedLoginAttempts || 0) + 1;
+            if (user.failedLoginAttempts >= MAX_FAILED_ATTEMPTS) {
+                user.lockUntil = new Date(Date.now() + LOCK_DURATION_MS);
+                await user.save();
+                res.clearCookie('mfa_pending', getCookieOptions({ path: '/api/auth' }));
+                return res.status(423).json({
+                    success: false,
+                    message: 'Account temporarily locked due to failed MFA attempts. Try again later.'
+                });
+            }
+            await user.save();
             return res.status(401).json({ success: false, message: 'Invalid MFA verification code' });
+        }
+
+        if (user.failedLoginAttempts > 0 || user.lockUntil) {
+            user.failedLoginAttempts = 0;
+            user.lockUntil = null;
+            await user.save();
         }
 
         res.clearCookie('mfa_pending', getCookieOptions({ path: '/api/auth' }));
@@ -254,7 +279,7 @@ const verifyMfaLogin = async (req, res) => {
 const setupMfa = async (req, res) => {
     try {
         const user = await User.findById(req.user._id).select('+mfaTempSecret');
-        if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+        if (!user || !user.isActive) return res.status(404).json({ success: false, message: 'User not found' });
 
         const secret = generateTotpSecret();
         user.mfaTempSecret = encryptSecret(secret);
@@ -321,7 +346,7 @@ const disableMfa = async (req, res) => {
         }
 
         const user = await User.findById(req.user._id).select('+mfaSecret +mfaBackupCodes');
-        if (!user || !user.mfaEnabled) {
+        if (!user || !user.isActive || !user.mfaEnabled) {
             return res.status(400).json({ success: false, message: 'MFA is not enabled' });
         }
 
@@ -622,6 +647,53 @@ const resetPassword = async (req, res) => {
     }
 };
 
+// @desc    Change password for currently authenticated user
+// @route   PUT /api/auth/change-password
+const changePassword = async (req, res) => {
+    try {
+        const { oldPassword, newPassword } = req.body;
+        if (typeof oldPassword !== 'string' || !oldPassword || typeof newPassword !== 'string' || !newPassword) {
+            return res.status(400).json({ success: false, message: 'Old password and new password are required' });
+        }
+
+        const user = await User.findById(req.user._id);
+        if (!user || !user.isActive) {
+            return res.status(404).json({ success: false, message: 'User not found' });
+        }
+
+        const isMatch = await user.comparePassword(oldPassword);
+        if (!isMatch) {
+            return res.status(401).json({ success: false, message: 'Old password is incorrect' });
+        }
+
+        if (oldPassword === newPassword) {
+            return res.status(400).json({ success: false, message: 'New password must be different from old password' });
+        }
+
+        const pwErr = validateStrongPassword(newPassword);
+        if (pwErr) {
+            return res.status(400).json({ success: false, message: pwErr });
+        }
+
+        user.password = newPassword;
+        user.failedLoginAttempts = 0;
+        user.lockUntil = null;
+        user.tokenVersion = (user.tokenVersion ?? 0) + 1;
+        await user.save();
+
+        await RefreshToken.updateMany(
+            { user: user._id, revokedAt: null },
+            { revokedAt: new Date() }
+        );
+
+        const { csrfToken } = await createSessionAndSetCookies(req, res, user);
+        res.json({ success: true, message: 'Password updated successfully', csrfToken });
+    } catch (error) {
+        console.error(`[ERROR] Change password failure: ${error.message}`);
+        res.status(500).json({ success: false, message: 'Failed to update password' });
+    }
+};
+
 module.exports = {
     getCsrfToken,
     login,
@@ -634,5 +706,6 @@ module.exports = {
     getMe,
     getSession,
     forgotPassword,
-    resetPassword
+    resetPassword,
+    changePassword
 };

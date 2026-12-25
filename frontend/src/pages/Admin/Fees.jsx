@@ -1,8 +1,10 @@
-import { PacmanLoader } from 'react-spinners';
+import BookStackLoader from '../../components/BookStackLoader';
 import { useEffect, useState } from 'react';
 import api from '../../api/axios';
 import toast from 'react-hot-toast';
 import { Search, Plus, X, Bell, AlertTriangle, IndianRupee, CheckCircle, CreditCard, Users } from 'lucide-react';
+import TablePagination from '../../components/TablePagination';
+import { usePagination } from '../../hooks/usePagination';
 
 export default function Fees() {
     const [fees, setFees] = useState([]);
@@ -115,6 +117,7 @@ export default function Fees() {
 
     // Summary stats
     const totalFees = filtered.reduce((s, f) => s + (f.totalAmount || 0), 0);
+    const pagination = usePagination(filtered, 10);
     const totalPaid = filtered.reduce((s, f) => s + (f.paidAmount || 0), 0);
     const totalDue = filtered.reduce((s, f) => s + (f.dueAmount || 0), 0);
 
@@ -163,7 +166,7 @@ export default function Fees() {
                 </div>
             </div>
 
-            <div className="card">
+            <div className="card admin-table-card">
                 <div className="table-toolbar" style={{ flexWrap: 'wrap', gap: '.75rem' }}>
                     <div className="search-box" style={{ flex: 1, minWidth: 240 }}>
                         <Search size={16} />
@@ -179,9 +182,9 @@ export default function Fees() {
                     </select>
                 </div>
 
-                {loading ? <div className="table-loading"><PacmanLoader color="#3ecec9" /></div> : (
+                {loading ? <div className="table-loading"><BookStackLoader /></div> : (
                     <div className="table-wrapper">
-                        <table className="data-table">
+                        <table className="data-table admin-modern-table">
                             <thead>
                                 <tr>
                                     <th>Student</th>
@@ -196,7 +199,7 @@ export default function Fees() {
                             <tbody>
                                 {filtered.length === 0
                                     ? <tr><td colSpan={7} className="empty-row">No fee records found</td></tr>
-                                    : filtered.map(f => {
+                                    : pagination.paginatedItems.map(f => {
                                         const total = f.totalAmount || 0;
                                         const paid = f.paidAmount || 0;
                                         const balance = f.dueAmount ?? (total - paid);
@@ -216,6 +219,7 @@ export default function Fees() {
                         </table>
                     </div>
                 )}
+                {!loading && <TablePagination pagination={pagination} />}
             </div>
 
             {/* ── Branch Add Fee Modal ── */}
@@ -341,7 +345,7 @@ export default function Fees() {
                                     </div>
                                     {alertResult.data?.length > 0 && (
                                         <div style={{ maxHeight: 240, overflowY: 'auto' }}>
-                                            <table className="mini-table">
+                                            <table className="mini-table admin-modern-table">
                                                 <thead><tr><th>Name</th><th>Roll No</th><th>Due (₹)</th></tr></thead>
                                                 <tbody>
                                                     {alertResult.data.map((s, i) => (

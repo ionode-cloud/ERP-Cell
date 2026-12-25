@@ -21,6 +21,8 @@ const Branch = require('../models/Branch');
 const Fee = require('../models/Fee');
 const Attendance = require('../models/Attendance');
 const Mark = require('../models/Mark');
+const Certificate = require('../models/Certificate');
+const Notice = require('../models/Notice');
 const RefreshToken = require('../models/RefreshToken');
 const { createApp } = require('../server');
 const { authLimiter } = require('../middleware/securityMiddleware');
@@ -66,6 +68,8 @@ function resetStore() {
         ],
         attendance: [],
         marks: [],
+        certificates: [],
+        notices: [],
         refreshTokens: []
     };
 
@@ -198,6 +202,20 @@ function installStubs() {
         return b ? wrapDoc(b) : null;
     });
     Branch.find = (filter) => makeQuery(() => store.branches.filter(b => matchesFilter(b, filter)).map(b => wrapDoc(b)));
+    Branch.findByIdAndUpdate = (id, update) => makeQuery(() => {
+        const b = store.branches.find(x => String(x._id) === String(id));
+        if (!b) return null;
+        if (update.$set) Object.assign(b, update.$set);
+        return wrapDoc(b);
+    });
+
+    Certificate.findOne = (filter) => makeQuery(() => store.certificates.find(c => matchesFilter(c, filter)) || null);
+    Certificate.findByIdAndUpdate = (id, update) => makeQuery(() => {
+        const c = store.certificates.find(x => String(x._id) === String(id));
+        if (!c) return null;
+        if (update.$set) Object.assign(c, update.$set);
+        return wrapDoc(c);
+    });
 
     Fee.findOne = (filter) => makeQuery(() => store.fees.find(f => matchesFilter(f, filter)) || null);
     Fee.find = (filter) => makeQuery(() => store.fees.filter(f => matchesFilter(f, filter)));
@@ -216,6 +234,8 @@ function installStubs() {
         store.marks.push(doc);
         return doc;
     };
+
+    Notice.findOne = (filter) => makeQuery(() => store.notices.find(n => matchesFilter(n, filter)) || null);
 
     RefreshToken.create = async (data) => {
         const doc = {
@@ -640,9 +660,79 @@ test('End-to-End API Security Controls', async (t) => {
         assert.equal(fetched.status, 200);
         assert.equal(fetched.headers['x-content-type-options'], 'nosniff');
 
+        // Unlinked file must not be accessible by student or teacher (BOLA/IDOR block)
+        const stuCseSession = await loginAs(port, 'stu.cse@test.local');
+        const teacherCseSession = await loginAs(port, 'teacher.cse@test.local');
+        const stuEceSession = await loginAs(port, 'stu.ece@test.local');
+        assert.equal((await request(port, 'GET', uploadedUrl, { cookies: stuCseSession.cookies })).status, 403);
+        assert.equal((await request(port, 'GET', uploadedUrl, { cookies: teacherCseSession.cookies })).status, 403);
+
+        // Once linked to Student CSE profile, Student CSE & Teacher CSE can view, Student ECE remains blocked
+        store.students[0].photoUrl = uploadedUrl;
+        assert.equal((await request(port, 'GET', uploadedUrl, { cookies: stuCseSession.cookies })).status, 200);
+        assert.equal((await request(port, 'GET', uploadedUrl, { cookies: teacherCseSession.cookies })).status, 200);
+        assert.equal((await request(port, 'GET', uploadedUrl, { cookies: stuEceSession.cookies })).status, 403);
+
         // Clean up test upload file
         const uploadedPath = path.join(__dirname, '..', 'uploads', filename);
         if (fs.existsSync(uploadedPath)) fs.unlinkSync(uploadedPath);
+    });
+
+    await t.test('Input validation hardening and MFA verification lockout', async () => {
+        authLimiter.resetKey('127.0.0.1');
+        authLimiter.resetKey('::ffff:127.0.0.1');
+        resetStore();
+        const adminSession = await loginAs(port, 'admin@test.local');
+
+        // Invalid certificate issueDate rejected
+        const badCertDate = await request(port, 'PUT', `/api/certificates/${oid()}`, {
+            body: { issueDate: 'not-a-valid-date' },
+            cookies: adminSession.cookies,
+            headers: { 'X-CSRF-Token': adminSession.csrfToken }
+        });
+        assert.equal(badCertDate.status, 400);
+
+        // Non-string subjects rejected on branch update
+        const badSubjects = await request(port, 'PUT', `/api/branches/${branchCSE}`, {
+            body: { subjects: [12345] },
+            cookies: adminSession.cookies,
+            headers: { 'X-CSRF-Token': adminSession.csrfToken }
+        });
+        assert.equal(badSubjects.status, 400);
+
+        // Repeated wrong MFA verification codes trigger account lockout (423)
+        const stuSession = await loginAs(port, 'stu.cse@test.local');
+        const setup = await request(port, 'POST', '/api/auth/mfa/setup', {
+            cookies: stuSession.cookies,
+            headers: { 'X-CSRF-Token': stuSession.csrfToken }
+        });
+        await request(port, 'POST', '/api/auth/mfa/verify-setup', {
+            body: { code: generateValidTotp(setup.json.data.secret) },
+            cookies: stuSession.cookies,
+            headers: { 'X-CSRF-Token': stuSession.csrfToken }
+        });
+        const mfaLogin = await request(port, 'POST', '/api/auth/login', {
+            body: { loginId: 'stu.cse@test.local', password: 'StrongPass#2026' },
+            headers: { 'X-CSRF-Token': stuSession.csrfToken },
+            cookies: stuSession.cookies
+        });
+        assert.equal(mfaLogin.json.mfaRequired, true);
+        let mfaStatus = 0;
+        for (let i = 0; i < 5; i++) {
+            const res = await request(port, 'POST', '/api/auth/mfa/verify', {
+                body: { code: '000000' },
+                cookies: mfaLogin.cookies,
+                headers: { 'X-CSRF-Token': mfaLogin.json.csrfToken }
+            });
+            mfaStatus = res.status;
+        }
+        assert.equal(mfaStatus, 423);
+        const lockedLogin = await request(port, 'POST', '/api/auth/login', {
+            body: { loginId: 'stu.cse@test.local', password: 'StrongPass#2026' },
+            headers: { 'X-CSRF-Token': mfaLogin.json.csrfToken },
+            cookies: mfaLogin.cookies
+        });
+        assert.equal(lockedLogin.status, 423);
     });
 
     await t.test('Brute-force account lockout and auth rate limiting', async () => {

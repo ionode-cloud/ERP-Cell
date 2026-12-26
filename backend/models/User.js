@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
+const { isBcryptHash, hashPassword } = require('../utils/security');
 
 const userSchema = new mongoose.Schema({
     name: { type: String, required: true, trim: true },
@@ -15,6 +16,8 @@ const userSchema = new mongoose.Schema({
     mfaSecret: { type: String, select: false },
     mfaTempSecret: { type: String, select: false },
     mfaBackupCodes: { type: [String], select: false },
+    mustChangePassword: { type: Boolean, default: false },
+    passwordChangedAt: { type: Date, default: null },
     resetPasswordToken: { type: String, select: false },
     resetPasswordExpire: { type: Date, select: false }
 }, { timestamps: true });
@@ -33,17 +36,23 @@ const sanitizeSerializedUser = (_, ret) => {
 userSchema.set('toJSON', { transform: sanitizeSerializedUser });
 userSchema.set('toObject', { transform: sanitizeSerializedUser });
 
-// Hash password before saving with bcrypt cost factor 12
+// Hash password before saving with bcrypt cost factor 12 (never double-hash existing bcrypt hashes)
 userSchema.pre('save', async function (next) {
     if (!this.isModified('password')) return next();
-    const salt = await bcrypt.genSalt(12);
-    this.password = await bcrypt.hash(this.password, salt);
+    if (!isBcryptHash(this.password)) {
+        this.password = await hashPassword(this.password);
+    }
+    if (!this.isNew || !this.passwordChangedAt) {
+        this.passwordChangedAt = new Date();
+    }
     next();
 });
 
 // Compare password method (backward-compatible with existing bcrypt hashes)
 userSchema.methods.comparePassword = async function (enteredPassword) {
-    if (typeof enteredPassword !== 'string') return false;
+    if (typeof enteredPassword !== 'string' || !enteredPassword || typeof this.password !== 'string' || !this.password) {
+        return false;
+    }
     return await bcrypt.compare(enteredPassword, this.password);
 };
 

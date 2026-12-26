@@ -137,8 +137,17 @@ const createTeacher = async (req, res) => {
             name: payload.name,
             loginId: normalizedEmail,
             password: plainPassword,
-            role: 'teacher'
+            role: 'teacher',
+            mustChangePassword: false,
+            passwordChangedAt: new Date()
         });
+
+        console.info('[Password Audit]', JSON.stringify({
+            action: 'createTeacher',
+            byAdminId: req.user._id,
+            targetUserId: user._id,
+            role: 'teacher'
+        }));
 
         const teacher = await Teacher.create({
             ...payload,
@@ -232,17 +241,30 @@ const regenerateCredentials = async (req, res) => {
         const newPassword = generateStrongPassword(teacher.name || user.name);
 
         user.password = newPassword;
+        user.mustChangePassword = false;
+        user.passwordChangedAt = new Date();
         user.failedLoginAttempts = 0;
         user.lockUntil = null;
         user.tokenVersion = (user.tokenVersion ?? 0) + 1;
         await user.save();
+
+        console.info('[Password Audit]', JSON.stringify({
+            action: 'resetTeacherCredentials',
+            byAdminId: req.user._id,
+            targetUserId: user._id,
+            role: 'teacher'
+        }));
 
         await RefreshToken.updateMany(
             { user: user._id, revokedAt: null },
             { revokedAt: new Date() }
         );
 
-        res.json({ success: true, credentials: { loginId: user.loginId, password: newPassword } });
+        res.json({
+            success: true,
+            credentials: { loginId: user.loginId, password: newPassword },
+            mustChangePassword: false
+        });
     } catch (error) {
         res.status(500).json({ success: false, message: 'Failed to regenerate credentials' });
     }

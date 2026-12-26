@@ -1,5 +1,9 @@
 const crypto = require('crypto');
 const mongoose = require('mongoose');
+const bcrypt = require('bcryptjs');
+
+const BCRYPT_COST = 12;
+const BCRYPT_HASH_RE = /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/;
 
 const DANGEROUS_EXTENSIONS = new Set([
     '.exe', '.bat', '.cmd', '.com', '.msi', '.ps1', '.sh', '.bash',
@@ -135,6 +139,37 @@ function isSafeUrlOrFilename(value) {
     } catch {
         return false;
     }
+}
+
+function isBcryptHash(value) {
+    return typeof value === 'string' && BCRYPT_HASH_RE.test(value);
+}
+
+/**
+ * Hashes a plaintext password using bcrypt cost 12, refusing to double-hash existing bcrypt hashes.
+ */
+async function hashPassword(plainText) {
+    if (typeof plainText !== 'string' || !plainText) {
+        throw new Error('Password must be a non-empty string');
+    }
+    if (isBcryptHash(plainText)) {
+        return plainText;
+    }
+    const salt = await bcrypt.genSalt(BCRYPT_COST);
+    return await bcrypt.hash(plainText, salt);
+}
+
+/**
+ * Computes human-readable password lifecycle status without exposing hashes.
+ */
+function computePasswordStatus(user) {
+    if (!user || !isBcryptHash(user.password)) {
+        return 'Reset Required';
+    }
+    if (user.mustChangePassword) {
+        return 'Temporary Password Active';
+    }
+    return 'Password Set';
 }
 
 /**
@@ -328,6 +363,11 @@ function redactSensitive(obj) {
 }
 
 module.exports = {
+    BCRYPT_COST,
+    BCRYPT_HASH_RE,
+    isBcryptHash,
+    hashPassword,
+    computePasswordStatus,
     escapeRegex,
     isValidObjectId,
     sanitizeObject,

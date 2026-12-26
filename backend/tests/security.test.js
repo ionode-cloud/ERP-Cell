@@ -615,7 +615,43 @@ test('End-to-End API Security Controls', async (t) => {
             headers: { 'X-CSRF-Token': adminSession.csrfToken }
         });
         assert.equal(resetAdmin2.status, 200);
+        assert.equal(resetAdmin2.json.mustChangePassword, false);
         assert.equal(security.validateStrongPassword(resetAdmin2.json.credentials.password), null);
+        // Recoverable password endpoint must not exist
+        assert.equal((await request(port, 'GET', `/api/admins/${admin2.json.data._id}/password`, { cookies: adminSession.cookies })).status, 404);
+    });
+
+    await t.test('Plaintext password migration hashes plaintext only and strips legacy vault fields', async () => {
+        const { migrateUserPasswords, isBcryptHash } = require('../scripts/migratePasswords');
+        const existingHash = bcrypt.hashSync('AlreadyHashed#2026', 10);
+        const mockDocs = [
+            { _id: '1', role: 'student', name: 'Plain Student', password: 'PlainText#Password1' },
+            { _id: '2', role: 'admin', name: 'Legacy Admin', password: existingHash, adminPasswordEncrypted: 'deadbeef:cafebabe:1234' },
+            { _id: '3', role: 'teacher', name: 'Clean Teacher', password: existingHash }
+        ];
+        const fakeCollection = {
+            find: () => ({ toArray: async () => mockDocs }),
+            updateOne: async (filter, update) => {
+                const doc = mockDocs.find(d => d._id === filter._id);
+                if (update.$set) Object.assign(doc, update.$set);
+                if (update.$unset) {
+                    for (const k of Object.keys(update.$unset)) delete doc[k];
+                }
+            }
+        };
+
+        const summary = await migrateUserPasswords(fakeCollection);
+        assert.equal(summary.totalScanned, 3);
+        assert.equal(summary.migratedPlaintext, 1);
+        assert.equal(summary.alreadyHashed, 2);
+        assert.equal(summary.removedVaultFields, 1);
+
+        assert.equal(isBcryptHash(mockDocs[0].password), true);
+        assert.equal(await bcrypt.compare('PlainText#Password1', mockDocs[0].password), true);
+        assert.equal(mockDocs[1].password, existingHash);
+        assert.equal('adminPasswordEncrypted' in mockDocs[1], false);
+        assert.equal(mockDocs[2].password, existingHash);
+        assert.equal(mockDocs[0].name, 'Plain Student');
     });
 
     await t.test('Malicious file upload rejection and safe PNG upload/download', async () => {

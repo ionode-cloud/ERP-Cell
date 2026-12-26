@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import api from '../api/axios';
+import { useAuth } from '../context/useAuth';
 import toast from 'react-hot-toast';
 import { Lock, Eye, EyeOff, Copy, CheckCircle, KeyRound } from 'lucide-react';
 
@@ -7,6 +8,7 @@ import { Lock, Eye, EyeOff, Copy, CheckCircle, KeyRound } from 'lucide-react';
  * Shared Credentials tab for Student and Teacher dashboards.
  */
 export default function CredentialsTab({ loginId }) {
+    const { updateUser } = useAuth();
     const [oldPassword, setOldPassword] = useState('');
     const [newPassword, setNewPassword] = useState('');
     const [showOldPw, setShowOldPw] = useState(false);
@@ -15,6 +17,13 @@ export default function CredentialsTab({ loginId }) {
     const [sessionPassword, setSessionPassword] = useState('');
     const [copied, setCopied] = useState('');
     const [saving, setSaving] = useState(false);
+
+    useEffect(() => {
+        return () => {
+            setSessionPassword('');
+            setShowSavedPw(false);
+        };
+    }, []);
 
     const copyText = (text, key) => {
         navigator.clipboard.writeText(text);
@@ -36,7 +45,10 @@ export default function CredentialsTab({ loginId }) {
 
         setSaving(true);
         try {
-            await api.put('/auth/change-password', { oldPassword, newPassword });
+            const res = await api.put('/auth/change-password', { oldPassword, newPassword });
+            if (res.data?.user) {
+                updateUser(res.data.user);
+            }
             setSessionPassword(newPassword);
             setOldPassword('');
             setNewPassword('');

@@ -28,13 +28,14 @@ function DetailRow({ label, value }) {
 }
 
 /* section card with icon header */
-function DetailCard({ icon: Icon, title, color = '#4f46e5', children }) {
+function DetailCard({ icon, title, color = '#4f46e5', children }) {
+    const SectionIcon = icon;
     return (
         <div className="card" style={{ marginBottom: 0 }}>
             <div className="card-header-row" style={{ marginBottom: '1rem' }}>
                 <h2 className="card-title">
                     <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 30, height: 30, borderRadius: 8, background: color + '18', color, marginRight: 8 }}>
-                        <Icon size={16} />
+                        <SectionIcon size={16} />
                     </span>
                     {title}
                 </h2>

@@ -17,12 +17,15 @@ const Student = require('../models/Student');
 const Teacher = require('../models/Teacher');
 const Branch = require('../models/Branch');
 const Mark = require('../models/Mark');
+const Fee = require('../models/Fee');
 const RefreshToken = require('../models/RefreshToken');
 const Timetable = require('../models/Timetable');
 const Quiz = require('../models/Quiz');
 const QuizAttempt = require('../models/QuizAttempt');
 const Certificate = require('../models/Certificate');
 const Notice = require('../models/Notice');
+const Attendance = require('../models/Attendance');
+const { getKolkataNow, computeClassStatus } = require('../utils/timetableSchedule');
 const { createApp } = require('../server');
 const { authLimiter } = require('../middleware/securityMiddleware');
 
@@ -74,9 +77,12 @@ function resetStore() {
         marks: [],
         certificates: [],
         notices: [],
+        attendance: [],
+        fees: [],
         refreshTokens: []
     };
     for (const u of store.users) {
+        u.createdAt = u.createdAt || new Date();
         u.comparePassword = (pw) => bcrypt.compare(pw, u.password);
         u.save = async () => {
             if (typeof u.password === 'string' && !u.password.startsWith('$2')) {
@@ -144,6 +150,33 @@ function installStubs() {
     User.find = (filter) => makeQuery(() => store.users.filter(u => matchesFilter(u, filter)));
     User.findOne = (filter) => makeQuery(() => store.users.find(u => matchesFilter(u, filter)) || null);
     User.findById = (id) => makeQuery(() => store.users.find(u => String(u._id) === String(id)) || null);
+    User.create = async (data) => {
+        const hashed = typeof data.password === 'string' && !data.password.startsWith('$2')
+            ? bcrypt.hashSync(data.password, 10)
+            : data.password;
+        const doc = {
+            _id: oid(),
+            isActive: true,
+            tokenVersion: 0,
+            failedLoginAttempts: 0,
+            lockUntil: null,
+            mfaEnabled: false,
+            mustChangePassword: false,
+            passwordChangedAt: new Date(),
+            createdAt: new Date(),
+            ...data,
+            password: hashed,
+            comparePassword: (pw) => bcrypt.compare(pw, doc.password),
+            save: async () => {
+                if (typeof doc.password === 'string' && !doc.password.startsWith('$2')) {
+                    doc.password = bcrypt.hashSync(doc.password, 10);
+                }
+                return doc;
+            }
+        };
+        store.users.push(doc);
+        return doc;
+    };
     User.countDocuments = async (filter) => store.users.filter(u => matchesFilter(u, filter)).length;
     User.deleteOne = async (filter) => {
         store.users = store.users.filter(u => !matchesFilter(u, filter));
@@ -153,6 +186,11 @@ function installStubs() {
     Teacher.find = (filter) => makeQuery(() => store.teachers.filter(t => matchesFilter(t, filter)));
     Teacher.findOne = (filter) => makeQuery(() => store.teachers.find(t => matchesFilter(t, filter)) || null);
     Teacher.findById = (id) => makeQuery(() => store.teachers.find(t => String(t._id) === String(id)) || null);
+    Teacher.create = async (data) => {
+        const doc = { _id: oid(), isActive: true, ...data };
+        store.teachers.push(doc);
+        return doc;
+    };
     Teacher.updateMany = async (filter, update) => {
         for (const t of store.teachers) if (matchesFilter(t, filter)) Object.assign(t, update.$set || update);
         return { modifiedCount: 1 };
@@ -160,9 +198,19 @@ function installStubs() {
     Student.findOne = (filter) => makeQuery(() => store.students.find(s => matchesFilter(s, filter)) || null);
     Student.findById = (id) => makeQuery(() => store.students.find(s => String(s._id) === String(id)) || null);
     Student.find = (filter) => makeQuery(() => store.students.filter(s => matchesFilter(s, filter)));
+    Student.create = async (data) => {
+        const doc = { _id: oid(), isActive: true, ...data };
+        store.students.push(doc);
+        return doc;
+    };
     Student.updateMany = async (filter, update) => {
         for (const s of store.students) if (matchesFilter(s, filter)) Object.assign(s, update.$set || update);
         return { modifiedCount: 1 };
+    };
+    Fee.create = async (data) => {
+        const doc = { _id: oid(), payments: [], charges: [], ...data };
+        store.fees.push(doc);
+        return doc;
     };
     Branch.findById = (id) => makeQuery(() => store.branches.find(b => String(b._id) === String(id)) || null);
 
@@ -241,15 +289,27 @@ function installStubs() {
     });
 
     Mark.find = (filter) => makeQuery(() => store.marks.filter(m => matchesFilter(m, filter)).map(wrapDoc));
+    Mark.findById = (id) => makeQuery(() => store.marks.find(m => String(m._id) === String(id)) || null);
     Mark.findOneAndUpdate = (filter, update) => makeQuery(() => {
         let item = store.marks.find(m => matchesFilter(m, filter));
         if (!item) {
-            item = { _id: oid(), ...update };
+            item = { _id: oid(), createdAt: new Date(), updatedAt: new Date(), ...update };
             store.marks.push(item);
         } else {
-            Object.assign(item, update);
+            Object.assign(item, update, { updatedAt: new Date() });
         }
         return item;
+    });
+    Mark.findByIdAndUpdate = (id, update) => makeQuery(() => {
+        const item = store.marks.find(m => String(m._id) === String(id));
+        if (!item) return null;
+        Object.assign(item, update.$set || update);
+        return wrapDoc(item);
+    });
+    Mark.findByIdAndDelete = (id) => makeQuery(() => {
+        const idx = store.marks.findIndex(m => String(m._id) === String(id));
+        if (idx === -1) return null;
+        return store.marks.splice(idx, 1)[0];
     });
 
     Certificate.find = (filter) => makeQuery(() => store.certificates.filter(c => matchesFilter(c, filter)).map(wrapDoc));
@@ -319,6 +379,34 @@ function installStubs() {
             }
         }
         return { modifiedCount };
+    };
+
+    Attendance.find = (filter) => makeQuery(() => store.attendance.filter(a => matchesFilter(a, filter)).map(wrapDoc));
+    Attendance.findOne = (filter) => makeQuery(() => store.attendance.find(a => matchesFilter(a, filter)) || null);
+    Attendance.create = async (data) => {
+        const doc = { _id: oid(), createdAt: new Date(), ...data };
+        store.attendance.push(doc);
+        return doc;
+    };
+    Attendance.insertMany = async (docs) => {
+        const created = [];
+        for (const data of docs) {
+            const doc = { _id: oid(), createdAt: new Date(), ...data };
+            store.attendance.push(doc);
+            created.push(doc);
+        }
+        return created;
+    };
+    Attendance.findOneAndUpdate = (filter, update) => makeQuery(() => {
+        const item = store.attendance.find(a => matchesFilter(a, filter));
+        if (!item) return null;
+        Object.assign(item, update.$set || update);
+        return wrapDoc(item);
+    });
+    Attendance.deleteMany = async (filter) => {
+        const before = store.attendance.length;
+        store.attendance = store.attendance.filter(a => !matchesFilter(a, filter));
+        return { deletedCount: before - store.attendance.length };
     };
 }
 
@@ -744,14 +832,53 @@ test('Timetable, Online Quiz, Marks Sync, and Certificates End-to-End', async (t
         });
         assert.equal(teaForbidden.status, 403);
 
-        // Admin lists all users without exposing password hashes
+        // Admin lists all users without exposing password hashes & includes passwordStatus/passwordChangedAt
         const usersRes = await request(port, 'GET', '/api/admins/users', { cookies: admin.cookies });
         assert.equal(usersRes.status, 200);
         assert.equal(usersRes.json.data.length, 6);
         for (const row of usersRes.json.data) {
             assert.equal(row.password, undefined);
             assert.equal(row.mfaSecret, undefined);
+            assert.equal(row.passwordStatus, 'Password Set');
+            assert.ok(row.passwordChangedAt);
         }
+
+        // Create new Student, Teacher, and Admin -> verify bcrypt hashing & Temporary Password Active status
+        const createStuRes = await request(port, 'POST', '/api/students', {
+            body: { name: 'New Student', email: 'newstu@erp.local', rollNo: 'CSE99', branch: String(branchCSE), semester: 2 },
+            cookies: admin.cookies,
+            headers: { 'X-CSRF-Token': admin.csrfToken }
+        });
+        assert.equal(createStuRes.status, 201);
+        assert.ok(createStuRes.json.credentials.password.length >= 12);
+        const newStuUser = store.users.find(u => u.loginId === 'newstu@erp.local');
+        assert.ok(newStuUser.password.startsWith('$2'));
+        assert.equal(newStuUser.mustChangePassword, false);
+
+        const createTeaRes = await request(port, 'POST', '/api/teachers', {
+            body: { name: 'New Teacher', email: 'newtea@erp.local', employeeId: 'EMP99', branch: String(branchCSE) },
+            cookies: admin.cookies,
+            headers: { 'X-CSRF-Token': admin.csrfToken }
+        });
+        assert.equal(createTeaRes.status, 201);
+        assert.ok(createTeaRes.json.credentials.password.length >= 12);
+        const newTeaUser = store.users.find(u => u.loginId === 'newtea@erp.local');
+        assert.ok(newTeaUser.password.startsWith('$2'));
+        assert.equal(newTeaUser.mustChangePassword, false);
+
+        const createAdmRes = await request(port, 'POST', '/api/admins', {
+            body: { name: 'Second Admin', loginId: 'admin2@erp.local' },
+            cookies: admin.cookies,
+            headers: { 'X-CSRF-Token': admin.csrfToken }
+        });
+        assert.equal(createAdmRes.status, 201);
+        assert.ok(createAdmRes.json.credentials.password.length >= 12);
+        const admin2UserId = createAdmRes.json.data._id;
+        assert.equal(createAdmRes.json.data.passwordStatus, 'Password Set');
+
+        // Snapshot unrelated user hash/tokenVersion to confirm resets do not alter unrelated accounts
+        const unrelatedHashBefore = store.users.find(u => String(u._id) === String(stuECEUserId)).password;
+        const unrelatedVerBefore = store.users.find(u => String(u._id) === String(stuECEUserId)).tokenVersion;
 
         // Invalid ObjectId rejected
         const badId = await request(port, 'POST', '/api/admins/users/not-an-id/reset-password', {
@@ -761,7 +888,16 @@ test('Timetable, Online Quiz, Marks Sync, and Certificates End-to-End', async (t
         });
         assert.equal(badId.status, 400);
 
-        // Reset Student password (auto-generated) + verify old session revoked & new password works
+        // Self-reset via Admin Console blocked (400) and Admin remains logged in
+        const selfResetBlocked = await request(port, 'POST', `/api/admins/users/${adminUserId}/reset-password`, {
+            body: {},
+            cookies: admin.cookies,
+            headers: { 'X-CSRF-Token': admin.csrfToken }
+        });
+        assert.equal(selfResetBlocked.status, 400);
+        assert.equal((await request(port, 'GET', '/api/auth/me', { cookies: admin.cookies })).status, 200);
+
+        // Reset Student password (auto-generated) + verify Admin stays logged in & student's old session revoked
         const prevStuTokenVer = store.users.find(u => String(u._id) === String(stu2UserId)).tokenVersion;
         const resetStu = await request(port, 'POST', `/api/admins/users/${stu2UserId}/reset-password`, {
             body: {},
@@ -774,9 +910,12 @@ test('Timetable, Online Quiz, Marks Sync, and Certificates End-to-End', async (t
         const stu2Doc = store.users.find(u => String(u._id) === String(stu2UserId));
         assert.equal(stu2Doc.tokenVersion, prevStuTokenVer + 1);
         assert.ok(stu2Doc.password.startsWith('$2'));
+        // Admin still logged in (refresh & me both work)
+        assert.equal((await request(port, 'GET', '/api/auth/me', { cookies: admin.cookies })).status, 200);
+        // Student's old session revoked
         assert.equal((await request(port, 'GET', '/api/auth/me', { cookies: stu2.cookies })).status, 401);
 
-        // Verify student can log in with newly generated password
+        // Verify student logs in directly with reset password without forced password-change gate
         const csrfStu = await request(port, 'GET', '/api/auth/csrf-token');
         const stuNewLogin = await request(port, 'POST', '/api/auth/login', {
             body: { loginId: 'stu2@erp.local', password: resetStu.json.credentials.password },
@@ -784,8 +923,38 @@ test('Timetable, Online Quiz, Marks Sync, and Certificates End-to-End', async (t
             headers: { 'X-CSRF-Token': csrfStu.json.csrfToken }
         });
         assert.equal(stuNewLogin.status, 200);
+        assert.equal(stuNewLogin.json.user.mustChangePassword, false);
+        assert.equal((await request(port, 'GET', '/api/students/me', { cookies: stuNewLogin.cookies })).status, 200);
 
-        // Reset Teacher password (weak password rejected 400, strong password succeeds 200)
+        const stuChanged = await request(port, 'PUT', '/api/auth/change-password', {
+            body: { oldPassword: resetStu.json.credentials.password, newPassword: 'StuPersonal#2026' },
+            cookies: stuNewLogin.cookies,
+            headers: { 'X-CSRF-Token': stuNewLogin.json.csrfToken }
+        });
+        assert.equal(stuChanged.status, 200);
+        assert.equal(stuChanged.json.user.mustChangePassword, false);
+        assert.equal((await request(port, 'GET', '/api/students/me', { cookies: stuChanged.cookies })).status, 200);
+
+        // Logout student, verify login works with new password & old temp password is rejected (401)
+        await request(port, 'POST', '/api/auth/logout', {
+            cookies: stuChanged.cookies,
+            headers: { 'X-CSRF-Token': stuChanged.json.csrfToken }
+        });
+        const csrfStu2 = await request(port, 'GET', '/api/auth/csrf-token');
+        assert.equal((await request(port, 'POST', '/api/auth/login', {
+            body: { loginId: 'stu2@erp.local', password: resetStu.json.credentials.password },
+            cookies: csrfStu2.cookies,
+            headers: { 'X-CSRF-Token': csrfStu2.json.csrfToken }
+        })).status, 401);
+        const stuFinalLogin = await request(port, 'POST', '/api/auth/login', {
+            body: { loginId: 'stu2@erp.local', password: 'StuPersonal#2026' },
+            cookies: csrfStu2.cookies,
+            headers: { 'X-CSRF-Token': csrfStu2.json.csrfToken }
+        });
+        assert.equal(stuFinalLogin.status, 200);
+        assert.equal(stuFinalLogin.json.user.mustChangePassword, false);
+
+        // Reset Teacher password (weak password rejected 400, strong temporary password succeeds 200)
         const weakReset = await request(port, 'POST', `/api/admins/users/${teacher2UserId}/reset-password`, {
             body: { password: 'weak' },
             cookies: admin.cookies,
@@ -800,7 +969,10 @@ test('Timetable, Online Quiz, Marks Sync, and Certificates End-to-End', async (t
         });
         assert.equal(resetTea.status, 200);
         assert.equal(resetTea.json.credentials.password, 'TeacherReset#2026');
+        assert.equal(resetTea.json.mustChangePassword, false);
         assert.equal((await request(port, 'GET', '/api/auth/me', { cookies: teacher2.cookies })).status, 401);
+        // Admin still logged in
+        assert.equal((await request(port, 'GET', '/api/auth/me', { cookies: admin.cookies })).status, 200);
 
         const csrfTea = await request(port, 'GET', '/api/auth/csrf-token');
         const teaNewLogin = await request(port, 'POST', '/api/auth/login', {
@@ -809,35 +981,105 @@ test('Timetable, Online Quiz, Marks Sync, and Certificates End-to-End', async (t
             headers: { 'X-CSRF-Token': csrfTea.json.csrfToken }
         });
         assert.equal(teaNewLogin.status, 200);
+        assert.equal(teaNewLogin.json.user.mustChangePassword, false);
+        assert.equal((await request(port, 'GET', '/api/teachers/me', { cookies: teaNewLogin.cookies })).status, 200);
 
-        // Reset Admin password + verify new password works
-        const resetAdm = await request(port, 'POST', `/api/admins/users/${adminUserId}/reset-password`, {
+        const teaChanged = await request(port, 'PUT', '/api/auth/change-password', {
+            body: { oldPassword: 'TeacherReset#2026', newPassword: 'TeaPersonal#2026' },
+            cookies: teaNewLogin.cookies,
+            headers: { 'X-CSRF-Token': teaNewLogin.json.csrfToken }
+        });
+        assert.equal(teaChanged.status, 200);
+        assert.equal((await request(port, 'GET', '/api/teachers/me', { cookies: teaChanged.cookies })).status, 200);
+
+        // Reset second Admin password -> Admin1 stays logged in, Admin2 logs in directly
+        const resetAdm2 = await request(port, 'POST', `/api/admins/users/${admin2UserId}/reset-password`, {
             body: {},
             cookies: admin.cookies,
             headers: { 'X-CSRF-Token': admin.csrfToken }
         });
-        assert.equal(resetAdm.status, 200);
-        assert.equal(resetAdm.json.credentials.role, 'admin');
-        assert.equal((await request(port, 'GET', '/api/auth/me', { cookies: admin.cookies })).status, 401);
+        assert.equal(resetAdm2.status, 200);
+        assert.equal(resetAdm2.json.credentials.role, 'admin');
+        assert.equal(resetAdm2.json.mustChangePassword, false);
+        assert.equal((await request(port, 'GET', '/api/auth/me', { cookies: admin.cookies })).status, 200);
 
-        const csrfAdm = await request(port, 'GET', '/api/auth/csrf-token');
-        const admNewLogin = await request(port, 'POST', '/api/auth/login', {
-            body: { loginId: 'admin@erp.local', password: resetAdm.json.credentials.password },
-            cookies: csrfAdm.cookies,
-            headers: { 'X-CSRF-Token': csrfAdm.json.csrfToken }
+        const csrfAdm2 = await request(port, 'GET', '/api/auth/csrf-token');
+        const adm2NewLogin = await request(port, 'POST', '/api/auth/login', {
+            body: { loginId: 'admin2@erp.local', password: resetAdm2.json.credentials.password },
+            cookies: csrfAdm2.cookies,
+            headers: { 'X-CSRF-Token': csrfAdm2.json.csrfToken }
         });
-        assert.equal(admNewLogin.status, 200);
+        assert.equal(adm2NewLogin.status, 200);
+        assert.equal(adm2NewLogin.json.user.mustChangePassword, false);
+        assert.equal((await request(port, 'GET', '/api/admins', { cookies: adm2NewLogin.cookies })).status, 200);
+
+        const adm2Changed = await request(port, 'PUT', '/api/auth/change-password', {
+            body: { oldPassword: resetAdm2.json.credentials.password, newPassword: 'AdminPersonal#2026' },
+            cookies: adm2NewLogin.cookies,
+            headers: { 'X-CSRF-Token': adm2NewLogin.json.csrfToken }
+        });
+        assert.equal(adm2Changed.status, 200);
+        assert.equal(adm2Changed.json.user.mustChangePassword, false);
+
+        authLimiter.resetKey('127.0.0.1');
+        authLimiter.resetKey('::ffff:127.0.0.1');
+
+        // Non-admin blocked from direct admin password change (403)
+        assert.equal((await request(port, 'PUT', '/api/admins/me/password', {
+            body: { newPassword: 'StudentTry#2026' },
+            cookies: stuFinalLogin.cookies,
+            headers: { 'X-CSRF-Token': stuFinalLogin.json.csrfToken }
+        })).status, 403);
+
+        // Admin direct password change without oldPassword rejects weak (400) and succeeds strong (200)
+        assert.equal((await request(port, 'PUT', '/api/admins/me/password', {
+            body: { newPassword: 'weak' },
+            cookies: adm2Changed.cookies,
+            headers: { 'X-CSRF-Token': adm2Changed.json.csrfToken }
+        })).status, 400);
+
+        const adm2Direct = await request(port, 'PUT', '/api/admins/me/password', {
+            body: { newPassword: 'AdminDirect#2026' },
+            cookies: adm2Changed.cookies,
+            headers: { 'X-CSRF-Token': adm2Changed.json.csrfToken }
+        });
+        assert.equal(adm2Direct.status, 200);
+        assert.equal(adm2Direct.json.user.mustChangePassword, false);
+        assert.equal((await request(port, 'GET', '/api/auth/me', { cookies: adm2Direct.cookies })).status, 200);
+
+        const csrfAdm2Direct = await request(port, 'GET', '/api/auth/csrf-token');
+        assert.equal((await request(port, 'POST', '/api/auth/login', {
+            body: { loginId: 'admin2@erp.local', password: 'AdminDirect#2026' },
+            cookies: csrfAdm2Direct.cookies,
+            headers: { 'X-CSRF-Token': csrfAdm2Direct.json.csrfToken }
+        })).status, 200);
+
+        // Unrelated student account remained untouched
+        const unrelatedAfter = store.users.find(u => String(u._id) === String(stuECEUserId));
+        assert.equal(unrelatedAfter.password, unrelatedHashBefore);
+        assert.equal(unrelatedAfter.tokenVersion, unrelatedVerBefore);
+
+        const adminList = await request(port, 'GET', '/api/admins', { cookies: admin.cookies });
+        assert.equal(adminList.status, 200);
+        for (const aRow of adminList.json.data) {
+            assert.equal(aRow.password, undefined);
+            assert.equal(aRow.adminPasswordEncrypted, undefined);
+            assert.equal(aRow.passwordStatus, 'Password Set');
+        }
+
+        // Recoverable password retrieval endpoint is permanently removed (404)
+        assert.equal((await request(port, 'GET', `/api/admins/${adminUserId}/password`, { cookies: admin.cookies })).status, 404);
 
         // Delete User from Admin Console: self-delete blocked (400), student deletion succeeds (200)
-        const freshCsrf = admNewLogin.json?.csrfToken || csrfAdm.json.csrfToken;
+        const freshCsrf = admin.csrfToken;
         const selfDel = await request(port, 'DELETE', `/api/admins/users/${adminUserId}`, {
-            cookies: admNewLogin.cookies,
+            cookies: admin.cookies,
             headers: { 'X-CSRF-Token': freshCsrf }
         });
         assert.equal(selfDel.status, 400);
 
         const delStu = await request(port, 'DELETE', `/api/admins/users/${stu2UserId}`, {
-            cookies: admNewLogin.cookies,
+            cookies: admin.cookies,
             headers: { 'X-CSRF-Token': freshCsrf }
         });
         assert.equal(delStu.status, 200);
@@ -947,5 +1189,314 @@ test('Timetable, Online Quiz, Marks Sync, and Certificates End-to-End', async (t
         });
         assert.equal(deleted.status, 200);
         assert.equal((await request(port, 'GET', `/api/notices/${nAll.json.data._id}`, { cookies: admin.cookies })).status, 404);
+    });
+
+    await t.test('Timetable-Based Teacher Class Cards, Ownership, Attendance Submission & History', async () => {
+        resetStore();
+        authLimiter.resetKey('127.0.0.1');
+        authLimiter.resetKey('::ffff:127.0.0.1');
+
+        // Verify Asia/Kolkata status engine across all 5 states + midnight crossing
+        assert.equal(computeClassStatus({ startTime: '10:00', endTime: '11:00', nowMinutes: 9 * 60, isSubmitted: false }), 'Upcoming');
+        assert.equal(computeClassStatus({ startTime: '10:00', endTime: '11:00', nowMinutes: 10 * 60 + 30, isSubmitted: false }), 'Ongoing');
+        assert.equal(computeClassStatus({ startTime: '10:00', endTime: '11:00', nowMinutes: 11 * 60 + 5, isSubmitted: false }), 'Attendance Pending');
+        assert.equal(computeClassStatus({ startTime: '10:00', endTime: '11:00', nowMinutes: 10 * 60 + 30, isSubmitted: true }), 'Attendance Submitted');
+        assert.equal(computeClassStatus({ startTime: '10:00', endTime: '11:00', nowMinutes: 11 * 60 + 5, isSubmitted: true }), 'Completed');
+        assert.equal(computeClassStatus({ startTime: '23:00', endTime: '01:00', nowMinutes: 23 * 60 + 30, isSubmitted: false }), 'Ongoing');
+
+        const admin = await loginAs(port, 'admin@erp.local');
+        const teacher1 = await loginAs(port, 'teacher1@erp.local');
+        const teacher2 = await loginAs(port, 'teacher2@erp.local');
+        const stu1 = await loginAs(port, 'stu1@erp.local');
+
+        const kolkataNow = getKolkataNow();
+        const activeDay = kolkataNow.weekday === 'Sunday' ? 'Monday' : kolkataNow.weekday;
+        const otherDay = activeDay === 'Monday' ? 'Tuesday' : 'Monday';
+
+        // Admin creates today's class and another day's future class for teacher1 (CSE Sem 4)
+        const createTodayTt = await request(port, 'POST', '/api/timetable', {
+            body: {
+                branch: String(branchCSE),
+                semester: 4,
+                className: 'UG',
+                section: 'A',
+                academicYear: '2025/2026',
+                subject: 'DBMS',
+                teacher: String(teacher1Id),
+                dayOfWeek: activeDay,
+                startTime: '00:00',
+                endTime: '23:59',
+                roomNumber: 'Room-301'
+            },
+            cookies: admin.cookies,
+            headers: { 'X-CSRF-Token': admin.csrfToken }
+        });
+        assert.equal(createTodayTt.status, 201);
+        const ttId = createTodayTt.json.data._id;
+
+        const createFutureTt = await request(port, 'POST', '/api/timetable', {
+            body: {
+                branch: String(branchCSE),
+                semester: 4,
+                className: 'UG',
+                section: 'A',
+                academicYear: '2025/2026',
+                subject: 'DBMS',
+                teacher: String(teacher1Id),
+                dayOfWeek: otherDay,
+                startTime: '09:00',
+                endTime: '10:00',
+                roomNumber: 'Room-301'
+            },
+            cookies: admin.cookies,
+            headers: { 'X-CSRF-Token': admin.csrfToken }
+        });
+        assert.equal(createFutureTt.status, 201);
+
+        // Student role blocked (403) and teacher2 sees none of teacher1's classes
+        assert.equal((await request(port, 'GET', '/api/attendance/teacher/classes', { cookies: stu1.cookies })).status, 403);
+        const t2Classes = await request(port, 'GET', '/api/attendance/teacher/classes', { cookies: teacher2.cookies });
+        assert.equal(t2Classes.status, 200);
+        assert.equal(t2Classes.json.data.activeClasses.length, 0);
+
+        // teacher2 blocked from opening or submitting teacher1's timetable class (403)
+        assert.equal((await request(port, 'GET', `/api/attendance/teacher/classes/${ttId}/students`, { cookies: teacher2.cookies })).status, 403);
+        assert.equal((await request(port, 'POST', `/api/attendance/teacher/classes/${ttId}/submit`, {
+            body: { records: [{ studentId: String(stu1Id), status: 'Present' }] },
+            cookies: teacher2.cookies,
+            headers: { 'X-CSRF-Token': teacher2.csrfToken }
+        })).status, 403);
+
+        if (kolkataNow.weekday !== 'Sunday') {
+            // teacher1 sees today's Ongoing class card & otherDay in upcomingWeekClasses
+            const t1Classes = await request(port, 'GET', '/api/attendance/teacher/classes', { cookies: teacher1.cookies });
+            assert.equal(t1Classes.status, 200);
+            assert.equal(t1Classes.json.data.timezone, 'Asia/Kolkata');
+            assert.equal(t1Classes.json.data.activeClasses.length, 1);
+            assert.equal(t1Classes.json.data.activeClasses[0].status, 'Ongoing');
+            assert.equal(t1Classes.json.data.activeClasses[0].totalStudents, 2);
+            assert.equal(t1Classes.json.data.upcomingWeekClasses.length, 1);
+
+            // Opening class card returns strictly CSE Sem 4 students (never ECE student)
+            const rosterRes = await request(port, 'GET', `/api/attendance/teacher/classes/${ttId}/students`, { cookies: teacher1.cookies });
+            assert.equal(rosterRes.status, 200);
+            assert.equal(rosterRes.json.data.students.length, 2);
+            assert.equal(rosterRes.json.data.students.some(s => String(s._id) === String(stuECEId)), false);
+
+            // Submitting with missing student or foreign student rejected (400 / 403)
+            const missingRes = await request(port, 'POST', `/api/attendance/teacher/classes/${ttId}/submit`, {
+                body: { records: [{ studentId: String(stu1Id), status: 'Present' }] },
+                cookies: teacher1.cookies,
+                headers: { 'X-CSRF-Token': teacher1.csrfToken }
+            });
+            assert.equal(missingRes.status, 400);
+
+            const foreignRes = await request(port, 'POST', `/api/attendance/teacher/classes/${ttId}/submit`, {
+                body: { records: [{ studentId: String(stuECEId), status: 'Present' }, { studentId: String(stu1Id), status: 'Present' }] },
+                cookies: teacher1.cookies,
+                headers: { 'X-CSRF-Token': teacher1.csrfToken }
+            });
+            assert.equal(foreignRes.status, 403);
+
+            // Valid attendance submission succeeds (201)
+            const submitRes = await request(port, 'POST', `/api/attendance/teacher/classes/${ttId}/submit`, {
+                body: {
+                    records: [
+                        { studentId: String(stu1Id), status: 'Present' },
+                        { studentId: String(stu2Id), status: 'Late' }
+                    ]
+                },
+                cookies: teacher1.cookies,
+                headers: { 'X-CSRF-Token': teacher1.csrfToken }
+            });
+            assert.equal(submitRes.status, 201);
+            assert.equal(submitRes.json.data.summary.total, 2);
+            assert.equal(submitRes.json.data.summary.present, 1);
+            assert.equal(submitRes.json.data.summary.late, 1);
+
+            // Duplicate submission blocked (409)
+            const dupRes = await request(port, 'POST', `/api/attendance/teacher/classes/${ttId}/submit`, {
+                body: {
+                    records: [
+                        { studentId: String(stu1Id), status: 'Present' },
+                        { studentId: String(stu2Id), status: 'Absent' }
+                    ]
+                },
+                cookies: teacher1.cookies,
+                headers: { 'X-CSRF-Token': teacher1.csrfToken }
+            });
+            assert.equal(dupRes.status, 409);
+
+            // Refresh check: submitted class removed from activeClasses, moved to submittedToday, future week remains visible
+            const afterClasses = await request(port, 'GET', '/api/attendance/teacher/classes', { cookies: teacher1.cookies });
+            assert.equal(afterClasses.json.data.activeClasses.length, 0);
+            assert.equal(afterClasses.json.data.submittedToday.length, 1);
+            assert.equal(afterClasses.json.data.upcomingWeekClasses.length, 1);
+
+            // Attendance History returns session summary + student-wise rows + canEdit (within 24h)
+            const histRes = await request(port, 'GET', '/api/attendance/teacher/history', { cookies: teacher1.cookies });
+            assert.equal(histRes.status, 200);
+            assert.equal(histRes.json.data.length, 1);
+            assert.equal(histRes.json.data[0].subject, 'DBMS');
+            assert.equal(histRes.json.data[0].presentCount, 1);
+            assert.equal(histRes.json.data[0].lateCount, 1);
+            assert.equal(histRes.json.data[0].canEdit, true);
+            assert.equal(histRes.json.data[0].students.length, 2);
+
+            // Modify attendance within 24 hours succeeds (200)
+            const editWithin24h = await request(port, 'PUT', '/api/attendance/session', {
+                body: {
+                    timetableId: ttId,
+                    branchId: String(branchCSE),
+                    subject: 'DBMS',
+                    date: histRes.json.data[0].isoDate,
+                    records: [
+                        { studentId: String(stu1Id), status: 'Present' },
+                        { studentId: String(stu2Id), status: 'Present' }
+                    ]
+                },
+                cookies: teacher1.cookies,
+                headers: { 'X-CSRF-Token': teacher1.csrfToken }
+            });
+            assert.equal(editWithin24h.status, 200);
+
+            const histAfterEdit = await request(port, 'GET', '/api/attendance/teacher/history', { cookies: teacher1.cookies });
+            assert.equal(histAfterEdit.json.data[0].presentCount, 2);
+            assert.equal(histAfterEdit.json.data[0].lateCount, 0);
+
+            // Simulate > 24 hours elapsed -> canEdit becomes false & PUT /api/attendance/session blocked (403)
+            const expiredTime = new Date(Date.now() - 25 * 60 * 60 * 1000);
+            for (const rec of store.attendance) rec.createdAt = expiredTime;
+
+            const histExpired = await request(port, 'GET', '/api/attendance/teacher/history', { cookies: teacher1.cookies });
+            assert.equal(histExpired.json.data[0].canEdit, false);
+
+            const editExpired = await request(port, 'PUT', '/api/attendance/session', {
+                body: {
+                    timetableId: ttId,
+                    branchId: String(branchCSE),
+                    subject: 'DBMS',
+                    date: histRes.json.data[0].isoDate,
+                    records: [
+                        { studentId: String(stu1Id), status: 'Absent' },
+                        { studentId: String(stu2Id), status: 'Absent' }
+                    ]
+                },
+                cookies: teacher1.cookies,
+                headers: { 'X-CSRF-Token': teacher1.csrfToken }
+            });
+            assert.equal(editExpired.status, 403);
+        } else {
+            // Sunday fallback: verify trying to submit Monday's class on Sunday fails (400)
+            const wrongDayRes = await request(port, 'POST', `/api/attendance/teacher/classes/${ttId}/submit`, {
+                body: { records: [{ studentId: String(stu1Id), status: 'Present' }, { studentId: String(stu2Id), status: 'Present' }] },
+                cookies: teacher1.cookies,
+                headers: { 'X-CSRF-Token': teacher1.csrfToken }
+            });
+            assert.equal(wrongDayRes.status, 400);
+        }
+    });
+
+    await t.test('Marks Tab: Bulk Entry, Branch Ownership, Edit, Delete & Validation', async () => {
+        resetStore();
+        authLimiter.resetKey('127.0.0.1');
+        authLimiter.resetKey('::ffff:127.0.0.1');
+
+        const teacher1 = await loginAs(port, 'teacher1@erp.local');
+        const teacher2 = await loginAs(port, 'teacher2@erp.local');
+        const stu1 = await loginAs(port, 'stu1@erp.local');
+
+        // Student cannot record or modify marks (403)
+        assert.equal((await request(port, 'POST', '/api/marks/bulk', {
+            body: { records: [{ studentId: String(stu1Id), marks: 80 }], subject: 'DBMS', examType: 'Mid-Term', maxMarks: 100 },
+            cookies: stu1.cookies,
+            headers: { 'X-CSRF-Token': stu1.csrfToken }
+        })).status, 403);
+
+        // Teacher1 records bulk marks for CSE students
+        const bulkRes = await request(port, 'POST', '/api/marks/bulk', {
+            body: {
+                records: [
+                    { studentId: String(stu1Id), marks: 78, remarks: 'Good' },
+                    { studentId: String(stu2Id), marks: 85, remarks: 'Very good' }
+                ],
+                subject: 'DBMS',
+                examType: 'Mid-Term',
+                maxMarks: 100,
+                date: '2026-12-26'
+            },
+            cookies: teacher1.cookies,
+            headers: { 'X-CSRF-Token': teacher1.csrfToken }
+        });
+        assert.equal(bulkRes.status, 200);
+        const markId = bulkRes.json.data[0]._id;
+        const secondMarkId = bulkRes.json.data[1]._id;
+
+        // Fresh mark (< 24h) shows canEdit: true for teacher1
+        const branchListRes = await request(port, 'GET', `/api/marks/branch/${branchCSE}`, { cookies: teacher1.cookies });
+        assert.equal(branchListRes.status, 200);
+        assert.equal(branchListRes.json.data.every(m => m.canEdit === true), true);
+
+        // Cross-branch teacher2 blocked from editing or deleting CSE mark (403)
+        assert.equal((await request(port, 'PUT', `/api/marks/${markId}`, {
+            body: { marks: 50 },
+            cookies: teacher2.cookies,
+            headers: { 'X-CSRF-Token': teacher2.csrfToken }
+        })).status, 403);
+        assert.equal((await request(port, 'DELETE', `/api/marks/${markId}`, {
+            cookies: teacher2.cookies,
+            headers: { 'X-CSRF-Token': teacher2.csrfToken }
+        })).status, 403);
+
+        // Out-of-range mark update rejected (400)
+        assert.equal((await request(port, 'PUT', `/api/marks/${markId}`, {
+            body: { marks: 120, maxMarks: 100 },
+            cookies: teacher1.cookies,
+            headers: { 'X-CSRF-Token': teacher1.csrfToken }
+        })).status, 400);
+
+        // Valid mark update within 24h succeeds (200)
+        const updRes = await request(port, 'PUT', `/api/marks/${markId}`, {
+            body: { marks: 88, remarks: 'Updated after review' },
+            cookies: teacher1.cookies,
+            headers: { 'X-CSRF-Token': teacher1.csrfToken }
+        });
+        assert.equal(updRes.status, 200);
+        assert.equal(updRes.json.data.marks, 88);
+
+        // Valid mark delete within 24h succeeds (200)
+        const delRes = await request(port, 'DELETE', `/api/marks/${markId}`, {
+            cookies: teacher1.cookies,
+            headers: { 'X-CSRF-Token': teacher1.csrfToken }
+        });
+        assert.equal(delRes.status, 200);
+        assert.equal(store.marks.some(m => String(m._id) === String(markId)), false);
+
+        // Simulate > 24 hours elapsed on remaining mark -> canEdit false, teacher PUT/DELETE 403, admin PUT 200
+        const remaining = store.marks.find(m => String(m._id) === String(secondMarkId));
+        remaining.createdAt = new Date(Date.now() - 25 * 60 * 60 * 1000);
+
+        const expiredListRes = await request(port, 'GET', `/api/marks/branch/${branchCSE}`, { cookies: teacher1.cookies });
+        assert.equal(expiredListRes.status, 200);
+        assert.equal(expiredListRes.json.data.find(m => String(m._id) === String(secondMarkId)).canEdit, false);
+
+        assert.equal((await request(port, 'PUT', `/api/marks/${secondMarkId}`, {
+            body: { marks: 90 },
+            cookies: teacher1.cookies,
+            headers: { 'X-CSRF-Token': teacher1.csrfToken }
+        })).status, 403);
+        assert.equal((await request(port, 'DELETE', `/api/marks/${secondMarkId}`, {
+            cookies: teacher1.cookies,
+            headers: { 'X-CSRF-Token': teacher1.csrfToken }
+        })).status, 403);
+
+        const admin = await loginAs(port, 'admin@erp.local');
+        const adminEditRes = await request(port, 'PUT', `/api/marks/${secondMarkId}`, {
+            body: { marks: 92 },
+            cookies: admin.cookies,
+            headers: { 'X-CSRF-Token': admin.csrfToken }
+        });
+        assert.equal(adminEditRes.status, 200);
+        assert.equal(adminEditRes.json.data.marks, 92);
     });
 });

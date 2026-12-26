@@ -7,48 +7,62 @@ import TablePagination from '../../components/TablePagination';
 import { usePagination } from '../../hooks/usePagination';
 import {
     Plus, Search, X, Copy, CheckCircle,
-    Shield, Eye, EyeOff, Key, RefreshCw, Trash2
+    Shield, Eye, EyeOff, Key, RefreshCw, Trash2, Lock, Clock, AlertTriangle
 } from 'lucide-react';
 
 const ROLE_STYLES = {
     admin: { bg: '#ede9fe', color: '#5b21b6', label: 'Admin' },
-    teacher: { bg: '#dbeafe', color: '#1e40af', label: 'Teacher' },
-    student: { bg: '#d1fae5', color: '#065f46', label: 'Student' }
 };
 
+const PASSWORD_STATUS_STYLES = {
+    'Password Set': { bg: '#d1fae5', color: '#065f46', Icon: CheckCircle },
+    'Temporary Password Active': { bg: '#fef3c7', color: '#92400e', Icon: Clock },
+    'Reset Required': { bg: '#fee2e2', color: '#991b1b', Icon: AlertTriangle },
+};
+
+function getPasswordStatusLabel(u) {
+    if (u.passwordStatus && PASSWORD_STATUS_STYLES[u.passwordStatus]) {
+        return u.passwordStatus;
+    }
+    return u.mustChangePassword ? 'Temporary Password Active' : 'Password Set';
+}
+
 export default function AdminConsole() {
-    const { user } = useAuth();
+    const { user, updateUser } = useAuth();
     const [users, setUsers] = useState([]);
     const [loading, setLoading] = useState(true);
     const [search, setSearch] = useState('');
 
-    // In-memory only map of passwords entered/generated during this session (never persisted or stored in DB)
-    const [sessionPasswords, setSessionPasswords] = useState({});
-    const [visiblePwIds, setVisiblePwIds] = useState({});
-
-    // Create Admin Modal (manual password entry)
+    // Create Admin Modal
     const [createModal, setCreateModal] = useState(false);
     const [createForm, setCreateForm] = useState({ name: '', loginId: '', password: '' });
     const [showCreatePw, setShowCreatePw] = useState(false);
     const [saving, setSaving] = useState(false);
 
-    // Custom Reset Password Modal
+    // Reset Password Modal (for other accounts)
     const [resetTarget, setResetTarget] = useState(null);
     const [newPassword, setNewPassword] = useState('');
     const [showNewPw, setShowNewPw] = useState(false);
 
-    // Immediate Reveal Modal after Generate / Reset
+    // Change Own Password Modal (for currently logged-in Admin, direct update without old password)
+    const [selfPwModal, setSelfPwModal] = useState(false);
+    const [selfPwForm, setSelfPwForm] = useState({ newPassword: '', confirmPassword: '' });
+    const [showSelfNew, setShowSelfNew] = useState(false);
+    const [savingSelfPw, setSavingSelfPw] = useState(false);
+
+    // One-time Temporary Password Reveal Modal (shown once after creation/reset)
     const [revealedCreds, setRevealedCreds] = useState(null);
     const [showRevealedPw, setShowRevealedPw] = useState(true);
-    const [generatingId, setGeneratingId] = useState('');
+    // Session-only in-memory passwords (never persisted; cleared on unmount or refresh)
+    const [sessionPasswords, setSessionPasswords] = useState({});
+    const [visibleSessionPw, setVisibleSessionPw] = useState({});
     const [deletingId, setDeletingId] = useState('');
-
     const [copied, setCopied] = useState('');
 
     const fetchUsers = async () => {
         try {
             const res = await api.get('/admins');
-            setUsers((res.data.data || []).filter((u) => u.role === 'admin'));
+            setUsers((res.data?.data || []).filter((u) => u.role === 'admin'));
         } catch {
             toast.error('Failed to load admin accounts');
         } finally {
@@ -56,16 +70,19 @@ export default function AdminConsole() {
         }
     };
 
-    useEffect(() => { fetchUsers(); }, []);
+    useEffect(() => {
+        fetchUsers();
+        return () => {
+            setSessionPasswords({});
+            setVisibleSessionPw({});
+            setRevealedCreds(null);
+        };
+    }, []);
 
     const copyText = (text, key) => {
         navigator.clipboard.writeText(text);
         setCopied(key);
         setTimeout(() => setCopied(''), 2000);
-    };
-
-    const toggleRowPassword = (userId) => {
-        setVisiblePwIds((prev) => ({ ...prev, [userId]: !prev[userId] }));
     };
 
     const handleCreateAdmin = async (e) => {
@@ -75,19 +92,29 @@ export default function AdminConsole() {
             const payload = {
                 name: createForm.name.trim(),
                 loginId: createForm.loginId.trim(),
-                password: createForm.password
+                ...(createForm.password ? { password: createForm.password } : {}),
             };
             const res = await api.post('/admins', payload);
             const createdAdmin = res.data?.data;
-
-            if (createdAdmin?._id) {
-                setSessionPasswords((prev) => ({ ...prev, [createdAdmin._id]: createForm.password }));
-            }
+            const creds = res.data?.credentials;
 
             toast.success('Admin account created');
             setCreateModal(false);
             setCreateForm({ name: '', loginId: '', password: '' });
             setShowCreatePw(false);
+            if (creds?.password) {
+                if (createdAdmin?._id) {
+                    setSessionPasswords((prev) => ({ ...prev, [createdAdmin._id]: creds.password }));
+                    setVisibleSessionPw((prev) => ({ ...prev, [createdAdmin._id]: false }));
+                }
+                setShowRevealedPw(true);
+                setRevealedCreds({
+                    name: createdAdmin?.name || payload.name,
+                    role: 'admin',
+                    title: 'Admin Account Created',
+                    ...creds,
+                });
+            }
             fetchUsers();
         } catch (err) {
             toast.error(err?.response?.data?.message || 'Failed to create admin');
@@ -96,28 +123,14 @@ export default function AdminConsole() {
         }
     };
 
-    const handleGeneratePassword = async (target) => {
-        setGeneratingId(target._id);
-        try {
-            const res = await api.post(`/admins/${target._id}/credentials`, {});
-            const creds = res.data?.credentials;
-            if (creds?.password) {
-                setSessionPasswords((prev) => ({ ...prev, [target._id]: creds.password }));
-                setVisiblePwIds((prev) => ({ ...prev, [target._id]: true }));
-                setShowRevealedPw(true);
-                setRevealedCreds({ name: target.name, role: 'admin', ...creds });
-            }
-            toast.success(res.data?.message || `New strong password generated for ${target.loginId}`);
-        } catch (err) {
-            toast.error(err?.response?.data?.message || 'Failed to generate password');
-        } finally {
-            setGeneratingId('');
-        }
-    };
-
     const handleResetPasswordSubmit = async (e, generateRandom = false) => {
         if (e) e.preventDefault();
         if (!resetTarget) return;
+        if (String(resetTarget._id) === String(user?.id)) {
+            toast.error('Use Change Password for your own account');
+            setResetTarget(null);
+            return;
+        }
         setSaving(true);
         try {
             const body = generateRandom ? {} : { password: newPassword };
@@ -125,14 +138,20 @@ export default function AdminConsole() {
             const creds = res.data?.credentials;
             if (creds?.password) {
                 setSessionPasswords((prev) => ({ ...prev, [resetTarget._id]: creds.password }));
-                setVisiblePwIds((prev) => ({ ...prev, [resetTarget._id]: true }));
+                setVisibleSessionPw((prev) => ({ ...prev, [resetTarget._id]: false }));
                 setShowRevealedPw(true);
-                setRevealedCreds({ name: resetTarget.name, role: 'admin', ...creds });
+                setRevealedCreds({
+                    name: resetTarget.name,
+                    role: resetTarget.role,
+                    title: 'Temporary Password Issued',
+                    ...creds,
+                });
             }
-            toast.success(res.data?.message || 'Password reset successfully');
+            toast.success(res.data?.message || 'Temporary password generated');
             setResetTarget(null);
             setNewPassword('');
             setShowNewPw(false);
+            fetchUsers();
         } catch (err) {
             toast.error(err?.response?.data?.message || 'Failed to reset password');
         } finally {
@@ -140,23 +159,49 @@ export default function AdminConsole() {
         }
     };
 
+    const handleSelfPasswordSubmit = async (e) => {
+        e.preventDefault();
+        if (selfPwForm.newPassword !== selfPwForm.confirmPassword) {
+            return toast.error('New password and confirmation do not match');
+        }
+        if (selfPwForm.newPassword.length < 8) {
+            return toast.error('Password must be at least 8 characters');
+        }
+        if (!/[A-Z]/.test(selfPwForm.newPassword) || !/[a-z]/.test(selfPwForm.newPassword) || !/[0-9]/.test(selfPwForm.newPassword) || !/[^A-Za-z0-9]/.test(selfPwForm.newPassword)) {
+            return toast.error('Password must include uppercase, lowercase, number, and special character');
+        }
+        setSavingSelfPw(true);
+        try {
+            const res = await api.put('/admins/me/password', {
+                newPassword: selfPwForm.newPassword,
+            });
+            const updatedUserId = res.data?.user?.id || user?.id;
+            if (updatedUserId) {
+                setSessionPasswords((prev) => ({ ...prev, [updatedUserId]: selfPwForm.newPassword }));
+                setVisibleSessionPw((prev) => ({ ...prev, [updatedUserId]: false }));
+            }
+            if (res.data?.user) {
+                updateUser(res.data.user);
+            }
+            toast.success('Your password has been updated');
+            setSelfPwModal(false);
+            setSelfPwForm({ newPassword: '', confirmPassword: '' });
+            setShowSelfNew(false);
+            fetchUsers();
+        } catch (err) {
+            toast.error(err?.response?.data?.message || 'Failed to update password');
+        } finally {
+            setSavingSelfPw(false);
+        }
+    };
+
     const handleDeleteUser = async (target) => {
         if (String(target._id) === String(user?.id)) return;
-        if (!window.confirm(`Delete admin account "${target.loginId}"? This action cannot be undone.`)) return;
+        if (!window.confirm(`Delete ${target.role} account "${target.loginId}"? This action cannot be undone.`)) return;
         setDeletingId(target._id);
         try {
             const res = await api.delete(`/admins/${target._id}`);
             setUsers((prev) => prev.filter((item) => item._id !== target._id));
-            setSessionPasswords((prev) => {
-                const next = { ...prev };
-                delete next[target._id];
-                return next;
-            });
-            setVisiblePwIds((prev) => {
-                const next = { ...prev };
-                delete next[target._id];
-                return next;
-            });
             toast.success(res.data?.message || 'Admin account deleted successfully');
         } catch (err) {
             toast.error(err?.response?.data?.message || 'Failed to delete admin account');
@@ -175,16 +220,29 @@ export default function AdminConsole() {
 
     return (
         <div className="page">
-            <div className="page-header">
+            <div className="page-header" style={{ flexWrap: 'wrap', gap: '.75rem' }}>
                 <div>
                     <h1 className="page-title">Admin Console</h1>
                     <p className="page-subtitle">
                         Manage administrator accounts and credentials — {users.length} admin(s)
                     </p>
                 </div>
-                <button className="btn-primary" onClick={() => setCreateModal(true)}>
-                    <Plus size={18} />Create Admin
-                </button>
+                <div style={{ display: 'flex', gap: '.6rem', flexWrap: 'wrap' }}>
+                    <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => {
+                            setSelfPwForm({ newPassword: '', confirmPassword: '' });
+                            setShowSelfNew(false);
+                            setSelfPwModal(true);
+                        }}
+                    >
+                        <Lock size={16} /> Change My Password
+                    </button>
+                    <button className="btn-primary" onClick={() => setCreateModal(true)}>
+                        <Plus size={18} />Create Admin
+                    </button>
+                </div>
             </div>
 
             <div className="card admin-table-card">
@@ -192,9 +250,9 @@ export default function AdminConsole() {
                     <div className="search-box" style={{ flex: '1 1 260px' }}>
                         <Search size={16} />
                         <input
-                            placeholder="Search by admin name or login ID..."
+                            placeholder="Search by admin name or email..."
                             value={search}
-                            onChange={(e) => setSearch(e.target.value)}
+                            onChange={(e) => { setSearch(e.target.value); pagination.resetPage(); }}
                         />
                     </div>
                 </div>
@@ -206,11 +264,11 @@ export default function AdminConsole() {
                         <table className="data-table admin-modern-table">
                             <thead>
                                 <tr>
-                                    <th>Username</th>
-                                    <th>Login ID</th>
+                                    <th>User Name</th>
+                                    <th>Email</th>
                                     <th>Role</th>
                                     <th>Status</th>
-                                    <th>Password</th>
+                                    <th>Password Status</th>
                                     <th>Actions</th>
                                 </tr>
                             </thead>
@@ -220,23 +278,31 @@ export default function AdminConsole() {
                                 ) : (
                                     pagination.paginatedItems.map((u) => {
                                         const isSelf = String(u._id) === String(user?.id);
-                                        const isVisible = Boolean(visiblePwIds[u._id]);
-                                        const sessionPw = sessionPasswords[u._id];
                                         const roleMeta = ROLE_STYLES.admin;
+                                        const pwStatusLabel = getPasswordStatusLabel(u);
+                                        const pwMeta = PASSWORD_STATUS_STYLES[pwStatusLabel] || PASSWORD_STATUS_STYLES['Password Set'];
+                                        const StatusIcon = pwMeta.Icon;
 
                                         return (
                                             <tr key={u._id}>
                                                 <td>
                                                     <div className="cell-with-avatar">
-                                                        <div className="avatar"><Shield size={14} /></div>
-                                                        <span>
-                                                            {u.name}{' '}
-                                                            {isSelf && (
-                                                                <span className="badge badge-sm" style={{ background: '#dbeafe', color: '#1e40af', marginLeft: 4 }}>
-                                                                    You
-                                                                </span>
+                                                        <div className="avatar">
+                                                            {u.role === 'admin' ? <Shield size={14} /> : (u.name?.charAt(0) || 'U')}
+                                                        </div>
+                                                        <div>
+                                                            <div>
+                                                                {u.name}{' '}
+                                                                {isSelf && (
+                                                                    <span className="badge badge-sm" style={{ background: '#dbeafe', color: '#1e40af', marginLeft: 4 }}>
+                                                                        You
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            {u.branch?.name && (
+                                                                <div className="text-muted-sm">{u.branch.name}</div>
                                                             )}
-                                                        </span>
+                                                        </div>
                                                     </div>
                                                 </td>
                                                 <td>
@@ -245,7 +311,7 @@ export default function AdminConsole() {
                                                         <button
                                                             type="button"
                                                             className="btn-icon btn-edit"
-                                                            title="Copy Login ID"
+                                                            title="Copy Email"
                                                             onClick={() => copyText(u.loginId, `id-${u._id}`)}
                                                         >
                                                             {copied === `id-${u._id}` ? <CheckCircle size={14} color="#059669" /> : <Copy size={14} />}
@@ -265,63 +331,79 @@ export default function AdminConsole() {
                                                         className="badge badge-sm"
                                                         style={{
                                                             background: u.isActive ? '#d1fae5' : '#fee2e2',
-                                                            color: u.isActive ? '#065f46' : '#991b1b'
+                                                            color: u.isActive ? '#065f46' : '#991b1b',
                                                         }}
                                                     >
                                                         {u.isActive ? 'Active' : 'Disabled'}
                                                     </span>
                                                 </td>
                                                 <td>
-                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                                        <span className={isVisible && sessionPw ? 'cred-password' : 'text-muted-sm'}>
-                                                            {isVisible
-                                                                ? (sessionPw || 'Hashed (not recoverable)')
-                                                                : '••••••••••••'}
-                                                        </span>
-                                                        <button
-                                                            type="button"
-                                                            className="btn-icon btn-edit"
-                                                            title={isVisible ? 'Hide password' : 'Show password'}
-                                                            onClick={() => toggleRowPassword(u._id)}
-                                                        >
-                                                            {isVisible ? <EyeOff size={14} /> : <Eye size={14} />}
-                                                        </button>
-                                                        {sessionPw && (
+                                                    <span
+                                                        className="badge badge-sm"
+                                                        style={{
+                                                            display: 'inline-flex',
+                                                            alignItems: 'center',
+                                                            gap: 4,
+                                                            background: pwMeta.bg,
+                                                            color: pwMeta.color,
+                                                        }}
+                                                    >
+                                                        <StatusIcon size={11} />
+                                                        {pwStatusLabel}
+                                                    </span>
+                                                    {sessionPasswords[u._id] && (
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
+                                                            <span style={{ fontFamily: 'monospace', fontSize: '.82rem', fontWeight: 700, color: '#1e293b' }}>
+                                                                {visibleSessionPw[u._id] ? sessionPasswords[u._id] : '••••••••••••'}
+                                                            </span>
+                                                            <button
+                                                                type="button"
+                                                                className="btn-icon btn-edit"
+                                                                title={visibleSessionPw[u._id] ? 'Hide Password' : 'Show Password'}
+                                                                onClick={() => setVisibleSessionPw((prev) => ({ ...prev, [u._id]: !prev[u._id] }))}
+                                                            >
+                                                                {visibleSessionPw[u._id] ? <EyeOff size={13} /> : <Eye size={13} />}
+                                                            </button>
                                                             <button
                                                                 type="button"
                                                                 className="btn-icon btn-edit"
                                                                 title="Copy Password"
-                                                                onClick={() => copyText(sessionPw, `pw-${u._id}`)}
+                                                                onClick={() => copyText(sessionPasswords[u._id], `spw-${u._id}`)}
                                                             >
-                                                                {copied === `pw-${u._id}` ? <CheckCircle size={14} color="#059669" /> : <Copy size={14} />}
+                                                                {copied === `spw-${u._id}` ? <CheckCircle size={13} color="#059669" /> : <Copy size={13} />}
                                                             </button>
-                                                        )}
-                                                    </div>
+                                                        </div>
+                                                    )}
                                                 </td>
                                                 <td>
                                                     <div className="action-btns">
-                                                        <button
-                                                            type="button"
-                                                            className="btn-secondary btn-xs"
-                                                            title="Generate strong random password"
-                                                            disabled={generatingId === u._id}
-                                                            onClick={() => handleGeneratePassword(u)}
-                                                        >
-                                                            <RefreshCw size={13} />
-                                                            {generatingId === u._id ? 'Generating...' : 'Generate'}
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            className="btn-secondary btn-xs"
-                                                            title="Set or reset password"
-                                                            onClick={() => {
-                                                                setResetTarget(u);
-                                                                setNewPassword('');
-                                                                setShowNewPw(false);
-                                                            }}
-                                                        >
-                                                            <Key size={13} /> Reset
-                                                        </button>
+                                                        {isSelf ? (
+                                                            <button
+                                                                type="button"
+                                                                className="btn-secondary btn-xs"
+                                                                title="Update your own password directly without logging out"
+                                                                onClick={() => {
+                                                                    setSelfPwForm({ newPassword: '', confirmPassword: '' });
+                                                                    setShowSelfNew(false);
+                                                                    setSelfPwModal(true);
+                                                                }}
+                                                            >
+                                                                <Lock size={13} /> Change Password
+                                                            </button>
+                                                        ) : (
+                                                            <button
+                                                                type="button"
+                                                                className="btn-secondary btn-xs"
+                                                                title="Reset password with a one-time temporary password"
+                                                                onClick={() => {
+                                                                    setResetTarget(u);
+                                                                    setNewPassword('');
+                                                                    setShowNewPw(false);
+                                                                }}
+                                                            >
+                                                                <Key size={13} /> Reset Password
+                                                            </button>
+                                                        )}
                                                         <button
                                                             type="button"
                                                             className="btn-icon btn-delete"
@@ -374,14 +456,13 @@ export default function AdminConsole() {
                                 />
                             </div>
                             <div className="form-group">
-                                <label>Password *</label>
+                                <label>Temporary Password (Optional)</label>
                                 <div style={{ display: 'flex', gap: 6 }}>
                                     <input
                                         type={showCreatePw ? 'text' : 'password'}
-                                        placeholder="Enter strong password"
+                                        placeholder="Leave blank to auto-generate"
                                         value={createForm.password}
                                         onChange={(e) => setCreateForm({ ...createForm, password: e.target.value })}
-                                        required
                                     />
                                     <button
                                         type="button"
@@ -392,7 +473,7 @@ export default function AdminConsole() {
                                         {showCreatePw ? <EyeOff size={16} /> : <Eye size={16} />}
                                     </button>
                                 </div>
-                                <small className="text-muted-sm">Min 8 chars, uppercase, lowercase, number, and symbol</small>
+                                <small className="text-muted-sm">Share the generated password securely with the new administrator.</small>
                             </div>
                             <div className="modal-actions">
                                 <button type="button" className="btn-secondary" onClick={() => setCreateModal(false)}>Cancel</button>
@@ -405,7 +486,7 @@ export default function AdminConsole() {
                 </div>
             )}
 
-            {/* Reset Password Modal */}
+            {/* Reset Password Modal (for another user) */}
             {resetTarget && (
                 <div className="modal-overlay" onClick={() => setResetTarget(null)}>
                     <div className="modal modal-sm" onClick={(e) => e.stopPropagation()}>
@@ -415,15 +496,15 @@ export default function AdminConsole() {
                         </div>
                         <form onSubmit={(e) => handleResetPasswordSubmit(e, false)} className="modal-form">
                             <p className="cred-note">
-                                Reset password for <strong>{resetTarget.name}</strong> ({resetTarget.loginId} · {resetTarget.role}).
-                                All active sessions will be revoked immediately.
+                                Confirm password reset for <strong>{resetTarget.name}</strong> ({resetTarget.loginId} · {resetTarget.role}).
+                                That user&apos;s existing sessions will be revoked while your Admin session stays active.
                             </p>
                             <div className="form-group">
-                                <label>New Password *</label>
+                                <label>Temporary Password</label>
                                 <div style={{ display: 'flex', gap: 6 }}>
                                     <input
                                         type={showNewPw ? 'text' : 'password'}
-                                        placeholder="Enter strong password"
+                                        placeholder="Enter temporary strong password"
                                         value={newPassword}
                                         onChange={(e) => setNewPassword(e.target.value)}
                                         required
@@ -437,7 +518,7 @@ export default function AdminConsole() {
                                         {showNewPw ? <EyeOff size={16} /> : <Eye size={16} />}
                                     </button>
                                 </div>
-                                <small className="text-muted-sm">Min 8 chars, uppercase, lowercase, number, and symbol</small>
+                                <small className="text-muted-sm">Min 8 chars, uppercase, lowercase, number, and symbol — or click Generate Password below.</small>
                             </div>
                             <div className="modal-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: '.5rem' }}>
                                 <button
@@ -446,7 +527,7 @@ export default function AdminConsole() {
                                     disabled={saving}
                                     onClick={() => handleResetPasswordSubmit(null, true)}
                                 >
-                                    <RefreshCw size={14} /> Auto-Generate
+                                    <RefreshCw size={14} /> {saving ? 'Generating...' : 'Generate Password'}
                                 </button>
                                 <button type="button" className="btn-secondary" onClick={() => setResetTarget(null)}>Cancel</button>
                                 <button type="submit" className="btn-primary" disabled={saving}>
@@ -458,18 +539,66 @@ export default function AdminConsole() {
                 </div>
             )}
 
-            {/* Newly Generated / Reset Password Reveal Modal */}
+            {/* Change My Password Modal (self, direct update) */}
+            {selfPwModal && (
+                <div className="modal-overlay" onClick={() => !savingSelfPw && setSelfPwModal(false)}>
+                    <div className="modal modal-sm" onClick={(e) => e.stopPropagation()}>
+                        <div className="modal-header">
+                            <h2>Change My Password</h2>
+                            <button className="modal-close" onClick={() => !savingSelfPw && setSelfPwModal(false)}><X size={20} /></button>
+                        </div>
+                        <form onSubmit={handleSelfPasswordSubmit} className="modal-form">
+                            <div className="form-group">
+                                <label>New Strong Password *</label>
+                                <div style={{ display: 'flex', gap: 6 }}>
+                                    <input
+                                        type={showSelfNew ? 'text' : 'password'}
+                                        placeholder="Min 8 chars, upper, lower, number, symbol"
+                                        value={selfPwForm.newPassword}
+                                        onChange={(e) => setSelfPwForm({ ...selfPwForm, newPassword: e.target.value })}
+                                        required
+                                    />
+                                    <button
+                                        type="button"
+                                        className="btn-icon btn-edit"
+                                        onClick={() => setShowSelfNew((v) => !v)}
+                                    >
+                                        {showSelfNew ? <EyeOff size={16} /> : <Eye size={16} />}
+                                    </button>
+                                </div>
+                            </div>
+                            <div className="form-group">
+                                <label>Confirm New Password *</label>
+                                <input
+                                    type={showSelfNew ? 'text' : 'password'}
+                                    placeholder="Re-enter new password"
+                                    value={selfPwForm.confirmPassword}
+                                    onChange={(e) => setSelfPwForm({ ...selfPwForm, confirmPassword: e.target.value })}
+                                    required
+                                />
+                            </div>
+                            <div className="modal-actions">
+                                <button type="button" className="btn-secondary" disabled={savingSelfPw} onClick={() => setSelfPwModal(false)}>Cancel</button>
+                                <button type="submit" className="btn-primary" disabled={savingSelfPw}>
+                                    {savingSelfPw ? 'Updating...' : 'Update Password'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
+            {/* One-Time Temporary Password Reveal Modal */}
             {revealedCreds && (
                 <div className="modal-overlay" onClick={() => setRevealedCreds(null)}>
                     <div className="modal modal-sm" onClick={(e) => e.stopPropagation()}>
                         <div className="modal-header">
-                            <h2>Password Reset Complete</h2>
+                            <h2>{revealedCreds.title || 'Temporary Password Issued'}</h2>
                             <button className="modal-close" onClick={() => setRevealedCreds(null)}><X size={20} /></button>
                         </div>
                         <div className="modal-form">
                             <p className="cred-note">
-                                Copy and share this password with <strong>{revealedCreds.name}</strong>.
-                                All previous sessions were revoked; the user must log in again with this password.
+                                This password is shown <strong>only once</strong> for <strong>{revealedCreds.name}</strong> and is never stored in recoverable form. Keep a copy before closing or refreshing.
                             </p>
                             <div className="cred-box">
                                 <div className="cred-row">
@@ -488,7 +617,7 @@ export default function AdminConsole() {
                                 </div>
                                 <div className="cred-row">
                                     <div>
-                                        <div className="cred-label">New Password</div>
+                                        <div className="cred-label">Temporary Password (Shown Once)</div>
                                         <div className="cred-value cred-password">
                                             {showRevealedPw ? revealedCreds.password : '••••••••••••'}
                                         </div>
@@ -505,7 +634,7 @@ export default function AdminConsole() {
                                         <button
                                             type="button"
                                             className="btn-icon btn-edit"
-                                            title="Copy Password"
+                                            title="Copy Temporary Password"
                                             onClick={() => copyText(revealedCreds.password, 'rev-pw')}
                                         >
                                             {copied === 'rev-pw' ? <CheckCircle size={16} color="#059669" /> : <Copy size={16} />}

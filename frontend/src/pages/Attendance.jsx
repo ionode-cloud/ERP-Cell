@@ -1,8 +1,9 @@
 import BookStackLoader from '../components/BookStackLoader';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import api from '../api/axios';
+import { useAuth } from '../context/useAuth';
 import toast from 'react-hot-toast';
-import { Calendar, Users, BarChart2, History, CheckCircle, XCircle, Clock, Edit2, Trash2, Save, X } from 'lucide-react';
+import { Calendar, Users, BarChart2, History, CheckCircle, XCircle, Clock, Edit2, Trash2, Save, X, Lock } from 'lucide-react';
 import TablePagination from '../components/TablePagination';
 import { usePagination } from '../hooks/usePagination';
 
@@ -18,20 +19,28 @@ function nextStatus(s) { return STATUSES[(STATUSES.indexOf(s) + 1) % STATUSES.le
 
 // ── Group flat attendance records → sessions ──
 function groupSessions(records) {
+    const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
     const map = {};
     records.forEach(r => {
         const isoDate = r.date ? new Date(r.date).toISOString().split('T')[0] : 'unknown';
-        const key = `${isoDate}||${r.subject}||${r.branch?._id || r.branch || ''}`;
+        const ttId = r.timetable?._id || r.timetable || '';
+        const key = `${isoDate}||${r.subject}||${r.branch?._id || r.branch || ''}||${ttId}`;
         if (!map[key]) {
             map[key] = {
                 isoDate,
+                timetableId: ttId || null,
                 subject: r.subject,
                 branchId: r.branch?._id || r.branch || '',
                 branchName: r.branch?.name || '—',
                 dateLabel: r.date ? new Date(r.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—',
+                earliestCreatedAt: r.createdAt || r.date || null,
                 present: 0, absent: 0, late: 0, total: 0,
                 studentRows: [],
             };
+        }
+        const recTime = r.createdAt || r.date;
+        if (recTime && (!map[key].earliestCreatedAt || new Date(recTime) < new Date(map[key].earliestCreatedAt))) {
+            map[key].earliestCreatedAt = recTime;
         }
         map[key].total++;
         if (r.status === 'Present') map[key].present++;
@@ -44,7 +53,16 @@ function groupSessions(records) {
             status: r.status,
         });
     });
-    return Object.values(map).sort((a, b) => b.isoDate.localeCompare(a.isoDate));
+    const nowMs = Date.now();
+    return Object.values(map)
+        .map((s) => {
+            const baseMs = s.earliestCreatedAt ? new Date(s.earliestCreatedAt).getTime() : 0;
+            return {
+                ...s,
+                canEdit: Boolean(baseMs && !Number.isNaN(baseMs) && (nowMs - baseMs) <= TWENTY_FOUR_HOURS_MS)
+            };
+        })
+        .sort((a, b) => b.isoDate.localeCompare(a.isoDate));
 }
 
 // ── Edit Session Modal ──
@@ -58,6 +76,7 @@ function EditSessionModal({ session, onClose, onSaved }) {
         setSaving(true);
         try {
             await api.put('/attendance/session', {
+                timetableId: session.timetableId || undefined,
                 subject: session.subject,
                 date: session.isoDate,
                 branchId: session.branchId,
@@ -120,11 +139,13 @@ function EditSessionModal({ session, onClose, onSaved }) {
 
 // ── MAIN COMPONENT ──
 export default function Attendance() {
-    const [tab, setTab] = useState('mark'); // 'mark' | 'history' | 'report'
+    const { user } = useAuth();
+    const isTeacher = user?.role === 'teacher';
+    const [tab, setTab] = useState(isTeacher ? 'history' : 'mark'); // 'mark' | 'history' | 'report'
     const [branches, setBranches] = useState([]);
     const [loading, setLoading] = useState(true);
 
-    // Mark tab
+    // Mark tab (Admin only)
     const [students, setStudents] = useState([]);
     const [selectedBranch, setSelectedBranch] = useState('');
     const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
@@ -133,6 +154,7 @@ export default function Attendance() {
 
     // History tab
     const [histBranch, setHistBranch] = useState('');
+    const [histDate, setHistDate] = useState('');
     const [histRecords, setHistRecords] = useState([]);
     const [histLoading, setHistLoading] = useState(false);
     const [editSession, setEditSession] = useState(null);
@@ -166,7 +188,7 @@ export default function Attendance() {
     }, [selectedBranch]);
 
     // History tab — fetch when tab active or branch changes
-    const fetchHistory = async () => {
+    const fetchHistory = useCallback(async () => {
         setHistLoading(true);
         try {
             if (histBranch) {
@@ -180,11 +202,11 @@ export default function Attendance() {
             }
         } catch { toast.error('Failed to load class history'); }
         finally { setHistLoading(false); }
-    };
+    }, [histBranch, branches]);
 
     useEffect(() => {
         if (tab === 'history' && branches.length > 0) fetchHistory();
-    }, [tab, histBranch, branches]);
+    }, [tab, branches.length, fetchHistory]);
 
     // Report tab
     useEffect(() => {
@@ -242,13 +264,18 @@ export default function Attendance() {
     }).sort((a, b) => (a.pct ?? -1) - (b.pct ?? -1));
     const reportPagination = usePagination(studentStats, 10);
 
-    const sessions = groupSessions(histRecords);
+    const sessions = groupSessions(histRecords).filter((s) => !histDate || s.isoDate === histDate);
 
-    const TABS = [
-        { key: 'mark', label: '✏️ Mark Attendance' },
-        { key: 'history', label: '📋 Class History' },
-        { key: 'report', label: '📊 Report' },
-    ];
+    const TABS = isTeacher
+        ? [
+            { key: 'history', label: '📋 Attendance History' },
+            { key: 'report', label: '📊 Report' },
+        ]
+        : [
+            { key: 'mark', label: '✏️ Mark Attendance' },
+            { key: 'history', label: '📋 Attendance History' },
+            { key: 'report', label: '📊 Report' },
+        ];
 
     if (loading) return <div className="page-loading"><BookStackLoader /></div>;
 
@@ -275,8 +302,8 @@ export default function Attendance() {
                 ))}
             </div>
 
-            {/* ── MARK ATTENDANCE ── */}
-            {tab === 'mark' && (
+            {/* ── MARK ATTENDANCE (ADMIN ONLY) ── */}
+            {!isTeacher && tab === 'mark' && (
                 <div className="card">
                     <form onSubmit={handleSubmit}>
                         <div className="form-row">
@@ -354,8 +381,8 @@ export default function Attendance() {
                         />
                     )}
 
-                    <div style={{ display: 'flex', gap: '1rem', marginBottom: '1.25rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                        <h2 className="card-title" style={{ margin: 0 }}><History size={18} />Class History</h2>
+                    <div style={{ display: 'flex', gap: '.75rem', marginBottom: '1.25rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                        <h2 className="card-title" style={{ margin: 0 }}><History size={18} />Attendance History</h2>
                         <select
                             value={histBranch}
                             onChange={e => setHistBranch(e.target.value)}
@@ -364,6 +391,19 @@ export default function Attendance() {
                             <option value="">All Branches</option>
                             {branches.map(b => <option key={b._id} value={b._id}>{b.name}</option>)}
                         </select>
+                        <input
+                            type="date"
+                            value={histDate}
+                            onChange={e => setHistDate(e.target.value)}
+                            max={new Date().toISOString().split('T')[0]}
+                            aria-label="Filter attendance history by date"
+                            style={{ padding: '.45rem .75rem', borderRadius: 9, border: '1px solid var(--border)', fontSize: '.84rem', background: 'var(--surface)' }}
+                        />
+                        {histDate && (
+                            <button type="button" className="btn-secondary btn-xs" onClick={() => setHistDate('')}>
+                                Clear Date
+                            </button>
+                        )}
                     </div>
 
                     {histLoading ? <div className="table-loading"><BookStackLoader /></div>
@@ -413,18 +453,26 @@ export default function Attendance() {
                                                     {cls.late > 0 && <span style={{ padding: '3px 10px', borderRadius: 99, background: '#fef9c3', color: '#d97706', fontWeight: 700, fontSize: '.78rem' }}>⏱ {cls.late} Late</span>}
                                                     <span style={{ fontSize: '.75rem', color: 'var(--text-muted)', marginLeft: '.1rem' }}>{cls.total} students</span>
 
-                                                    <button
-                                                        onClick={() => setEditSession(cls)}
-                                                        style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '5px 10px', borderRadius: 7, border: 'none', cursor: 'pointer', background: '#eff6ff', color: '#2563eb', fontWeight: 600, fontSize: '.78rem' }}
-                                                    >
-                                                        <Edit2 size={13} />Edit
-                                                    </button>
-                                                    <button
-                                                        onClick={() => handleDeleteSession(cls)}
-                                                        style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '5px 10px', borderRadius: 7, border: 'none', cursor: 'pointer', background: '#fee2e2', color: '#dc2626', fontWeight: 600, fontSize: '.78rem' }}
-                                                    >
-                                                        <Trash2 size={13} />Delete
-                                                    </button>
+                                                    {(!isTeacher || cls.canEdit) ? (
+                                                        <button
+                                                            onClick={() => setEditSession(cls)}
+                                                            style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '5px 10px', borderRadius: 7, border: 'none', cursor: 'pointer', background: '#eff6ff', color: '#2563eb', fontWeight: 600, fontSize: '.78rem' }}
+                                                        >
+                                                            <Edit2 size={13} />Edit
+                                                        </button>
+                                                    ) : (
+                                                        <span className="badge badge-sm" style={{ background: '#f1f5f9', color: '#64748b', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                                            <Lock size={12} /> Locked (&gt;24h)
+                                                        </span>
+                                                    )}
+                                                    {(!isTeacher || cls.canEdit) && (
+                                                        <button
+                                                            onClick={() => handleDeleteSession(cls)}
+                                                            style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '5px 10px', borderRadius: 7, border: 'none', cursor: 'pointer', background: '#fee2e2', color: '#dc2626', fontWeight: 600, fontSize: '.78rem' }}
+                                                        >
+                                                            <Trash2 size={13} />Delete
+                                                        </button>
+                                                    )}
                                                 </div>
                                             </div>
                                         ))}

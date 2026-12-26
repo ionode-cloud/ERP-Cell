@@ -76,7 +76,7 @@ export default function Dashboard() {
                     setBranchCapacity(branchList.map(b => ({
                         name: b.code || b.name,
                         enrolled: b.studentCount ?? 0,
-                        capacity: b.totalSeats ?? 60,
+                        capacity: b.totalSeats || 0,
                     })));
 
                     const byBranch = sRes.data.data?.byBranch || [];

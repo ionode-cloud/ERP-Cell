@@ -1,6 +1,7 @@
 import BookStackLoader from '../components/BookStackLoader';
 import { useEffect, useState } from 'react';
 import api from '../api/axios';
+import { useAuth } from '../context/useAuth';
 import toast from 'react-hot-toast';
 import FileDropZone from '../components/FileDropZone';
 import TablePagination from '../components/TablePagination';
@@ -80,11 +81,12 @@ const studentToForm = (s) => ({
 });
 
 /* ─── Section header ────────────────────────────────────────── */
-function SectionHeader({ icon: Icon, title, color = '#4f46e5' }) {
+function SectionHeader({ icon, title, color = '#4f46e5' }) {
+    const SectionIcon = icon;
     return (
         <div className="add-student-section-header">
             <div className="add-student-section-icon" style={{ background: color + '18', color }}>
-                <Icon size={18} />
+                <SectionIcon size={18} />
             </div>
             <h3 className="add-student-section-title">{title}</h3>
         </div>
@@ -333,6 +335,8 @@ function StudentFullForm({ branches, initialForm = emptyForm, isEdit = false, on
 /*                  MAIN STUDENTS PAGE                         */
 /* ═══════════════════════════════════════════════════════════ */
 export default function Students() {
+    const { user } = useAuth();
+    const isAdmin = user?.role === 'admin';
     const [students, setStudents] = useState([]);
     const [branches, setBranches] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -353,9 +357,16 @@ export default function Students() {
     };
     const fetchBranches = async () => {
         try { const res = await api.get('/branches'); setBranches(res.data.data || []); }
-        catch { }
+        catch { toast.error('Failed to load branches'); }
     };
-    useEffect(() => { fetchStudents(); fetchBranches(); }, []);
+    useEffect(() => {
+        fetchStudents();
+        fetchBranches();
+        return () => {
+            setSessionCreds({});
+            setCredentials(null);
+        };
+    }, []);
 
     const openEdit = (s) => { setEditStudent(s); setView('edit'); };
 
@@ -383,6 +394,9 @@ export default function Students() {
     };
 
     const handleRegen = async (id, name) => {
+        if (!window.confirm(`Reset password for ${name || 'this student'}? A new one-time temporary password will be generated and active sessions revoked.`)) {
+            return;
+        }
         setResettingCred(true);
         try {
             const res = await api.post(`/students/${id}/credentials`);
@@ -406,8 +420,8 @@ export default function Students() {
     );
     const pagination = usePagination(filtered, 10);
 
-    /* ── Add student view ─── */
-    if (view === 'add') {
+    /* ── Add student view (Admin only) ─── */
+    if (isAdmin && view === 'add') {
         return (
             <StudentFullForm
                 branches={branches}
@@ -430,8 +444,8 @@ export default function Students() {
         );
     }
 
-    /* ── Edit student view ─── */
-    if (view === 'edit' && editStudent) {
+    /* ── Edit student view (Admin only) ─── */
+    if (isAdmin && view === 'edit' && editStudent) {
         return (
             <StudentFullForm
                 branches={branches}
@@ -448,7 +462,9 @@ export default function Students() {
         <div className="page">
             <div className="page-header">
                 <div><h1 className="page-title">Students</h1><p className="page-subtitle">{students.length} total students</p></div>
-                <button className="btn-primary" onClick={() => setView('add')}><Plus size={18} />Add Student</button>
+                {isAdmin && (
+                    <button className="btn-primary" onClick={() => setView('add')}><Plus size={18} />Add Student</button>
+                )}
             </div>
 
             <div className="card admin-table-card">
@@ -461,12 +477,12 @@ export default function Students() {
                             <thead>
                                 <tr>
                                     <th>Name</th><th>Roll No</th><th>Branch</th><th>Semester</th>
-                                    <th>Gender</th><th>Login Email</th><th>Actions</th>
+                                    <th>Gender</th><th>Login Email</th>{isAdmin && <th>Actions</th>}
                                 </tr>
                             </thead>
                             <tbody>
                                 {filtered.length === 0
-                                    ? <tr><td colSpan={7} className="empty-row">No students found</td></tr>
+                                    ? <tr><td colSpan={isAdmin ? 7 : 6} className="empty-row">No students found</td></tr>
                                     : pagination.paginatedItems.map(s => (
                                         <tr key={s._id}>
                                             <td><div className="cell-with-avatar"><div className="avatar">{s.name?.charAt(0)}</div>{s.name}</div></td>
@@ -475,13 +491,15 @@ export default function Students() {
                                             <td>Sem {s.semester}</td>
                                             <td>{s.gender || '—'}</td>
                                             <td className="text-muted-sm">{s.userId?.loginId || s.email}</td>
-                                            <td>
-                                                <div className="action-btns">
-                                                    <button className="btn-icon btn-edit" title="Edit All Details" onClick={() => openEdit(s)}><Edit2 size={15} /></button>
-                                                    <button className="btn-icon btn-key" title="View Credentials" onClick={() => openCredentials(s)}><Key size={15} /></button>
-                                                    <button className="btn-icon btn-delete" title="Delete" onClick={() => handleDelete(s._id)}><Trash2 size={15} /></button>
-                                                </div>
-                                            </td>
+                                            {isAdmin && (
+                                                <td>
+                                                    <div className="action-btns">
+                                                        <button className="btn-icon btn-edit" title="Edit All Details" onClick={() => openEdit(s)}><Edit2 size={15} /></button>
+                                                        <button className="btn-icon btn-key" title="View Credentials" onClick={() => openCredentials(s)}><Key size={15} /></button>
+                                                        <button className="btn-icon btn-delete" title="Delete" onClick={() => handleDelete(s._id)}><Trash2 size={15} /></button>
+                                                    </div>
+                                                </td>
+                                            )}
                                         </tr>
                                     ))}
                             </tbody>

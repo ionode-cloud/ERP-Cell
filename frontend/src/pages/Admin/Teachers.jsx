@@ -46,11 +46,12 @@ const teacherToForm = (t) => ({
 });
 
 /* ─── Section header ────────────────────────────────────────── */
-function SectionHeader({ icon: Icon, title, color = '#4f46e5' }) {
+function SectionHeader({ icon, title, color = '#4f46e5' }) {
+    const SectionIcon = icon;
     return (
         <div className="add-student-section-header">
             <div className="add-student-section-icon" style={{ background: color + '18', color }}>
-                <Icon size={18} />
+                <SectionIcon size={18} />
             </div>
             <h3 className="add-student-section-title">{title}</h3>
         </div>
@@ -274,7 +275,13 @@ export default function Teachers() {
         finally { setLoading(false); }
     };
 
-    useEffect(() => { fetchAll(); }, []);
+    useEffect(() => {
+        fetchAll();
+        return () => {
+            setSessionCreds({});
+            setCredentials(null);
+        };
+    }, []);
 
     const openAdd = () => { setEditTeacher(null); setView('add'); };
     const openEdit = (t) => { setEditTeacher(t); setView('edit'); };
@@ -303,6 +310,9 @@ export default function Teachers() {
     };
 
     const handleRegen = async (id, name) => {
+        if (!window.confirm(`Reset password for ${name || 'this teacher'}? A new one-time temporary password will be generated and active sessions revoked.`)) {
+            return;
+        }
         setResettingCred(true);
         try {
             const res = await api.post(`/teachers/${id}/credentials`);

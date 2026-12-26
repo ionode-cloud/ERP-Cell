@@ -6,8 +6,10 @@ const {
     escapeRegex,
     isValidObjectId,
     validateStrongPassword,
-    generateStrongPassword
+    generateStrongPassword,
+    computePasswordStatus
 } = require('../utils/security');
+const { createSessionAndSetCookies, formatUserResponse } = require('./authController');
 
 function formatAdminRow(user) {
     return {
@@ -17,6 +19,9 @@ function formatAdminRow(user) {
         role: user.role,
         isActive: user.isActive,
         mfaEnabled: Boolean(user.mfaEnabled),
+        mustChangePassword: Boolean(user.mustChangePassword),
+        passwordStatus: computePasswordStatus(user),
+        passwordChangedAt: user.passwordChangedAt || user.createdAt || null,
         createdAt: user.createdAt,
         updatedAt: user.updatedAt
     };
@@ -37,7 +42,6 @@ const getAllAdmins = async (req, res) => {
         }
 
         const admins = await User.find(query)
-            .select('-password')
             .sort({ createdAt: -1 });
 
         res.json({ success: true, data: admins.map(formatAdminRow) });
@@ -81,8 +85,17 @@ const createAdmin = async (req, res) => {
             loginId: normalizedId,
             password: plainPassword,
             role: 'admin',
+            mustChangePassword: false,
+            passwordChangedAt: new Date(),
             isActive: true
         });
+
+        console.info('[Password Audit]', JSON.stringify({
+            action: 'createAdmin',
+            byAdminId: req.user._id,
+            targetUserId: admin._id,
+            role: 'admin'
+        }));
 
         res.status(201).json({
             success: true,
@@ -90,7 +103,8 @@ const createAdmin = async (req, res) => {
             credentials: {
                 loginId: admin.loginId,
                 password: plainPassword
-            }
+            },
+            mustChangePassword: false
         });
     } catch (error) {
         res.status(500).json({ success: false, message: 'Failed to create admin account' });
@@ -109,6 +123,9 @@ const resetAdminCredentials = async (req, res) => {
         if (!admin) {
             return res.status(404).json({ success: false, message: 'Admin account not found' });
         }
+        if (String(admin._id) === String(req.user._id)) {
+            return res.status(400).json({ success: false, message: 'Use Change Password to update your own account password' });
+        }
 
         const { password } = req.body || {};
         let newPassword;
@@ -123,6 +140,8 @@ const resetAdminCredentials = async (req, res) => {
         }
 
         admin.password = newPassword;
+        admin.mustChangePassword = false;
+        admin.passwordChangedAt = new Date();
         admin.failedLoginAttempts = 0;
         admin.lockUntil = null;
         admin.tokenVersion = (admin.tokenVersion ?? 0) + 1;
@@ -133,12 +152,21 @@ const resetAdminCredentials = async (req, res) => {
             { revokedAt: new Date() }
         );
 
+        console.info('[Password Audit]', JSON.stringify({
+            action: 'resetAdminCredentials',
+            byAdminId: req.user._id,
+            targetUserId: admin._id,
+            role: 'admin'
+        }));
+
         res.json({
             success: true,
+            message: `Password reset for ${admin.loginId}.`,
             credentials: {
                 loginId: admin.loginId,
                 password: newPassword
-            }
+            },
+            mustChangePassword: false
         });
     } catch (error) {
         res.status(500).json({ success: false, message: 'Failed to reset admin credentials' });
@@ -238,7 +266,6 @@ const getAllUsers = async (req, res) => {
         }
 
         const users = await User.find(query)
-            .select('-password')
             .sort({ createdAt: -1 });
 
         const [students, teachers] = await Promise.all([
@@ -262,6 +289,9 @@ const getAllUsers = async (req, res) => {
             branch: branchByUserId.get(String(u._id)) || null,
             isActive: u.isActive !== false,
             mfaEnabled: Boolean(u.mfaEnabled),
+            mustChangePassword: Boolean(u.mustChangePassword),
+            passwordStatus: computePasswordStatus(u),
+            passwordChangedAt: u.passwordChangedAt || u.createdAt || null,
             createdAt: u.createdAt,
             updatedAt: u.updatedAt
         }));
@@ -284,6 +314,9 @@ const resetUserPassword = async (req, res) => {
         if (!targetUser) {
             return res.status(404).json({ success: false, message: 'User account not found' });
         }
+        if (String(targetUser._id) === String(req.user._id)) {
+            return res.status(400).json({ success: false, message: 'Use Change Password to update your own account password' });
+        }
 
         const { password } = req.body || {};
         let newPassword;
@@ -298,6 +331,8 @@ const resetUserPassword = async (req, res) => {
         }
 
         targetUser.password = newPassword;
+        targetUser.mustChangePassword = false;
+        targetUser.passwordChangedAt = new Date();
         targetUser.failedLoginAttempts = 0;
         targetUser.lockUntil = null;
         targetUser.tokenVersion = (targetUser.tokenVersion ?? 0) + 1;
@@ -308,6 +343,13 @@ const resetUserPassword = async (req, res) => {
             { revokedAt: new Date() }
         );
 
+        console.info('[Password Audit]', JSON.stringify({
+            action: 'resetUserPassword',
+            byAdminId: req.user._id,
+            targetUserId: targetUser._id,
+            role: targetUser.role
+        }));
+
         res.json({
             success: true,
             message: `Password reset for ${targetUser.loginId}. All active sessions have been revoked.`,
@@ -317,7 +359,8 @@ const resetUserPassword = async (req, res) => {
                 loginId: targetUser.loginId,
                 role: targetUser.role,
                 password: newPassword
-            }
+            },
+            mustChangePassword: false
         });
     } catch (error) {
         res.status(500).json({ success: false, message: 'Failed to reset user password' });
@@ -367,10 +410,62 @@ const deleteUser = async (req, res) => {
     }
 };
 
+// @desc  Update logged-in admin's own password directly without requiring old password
+// @route PUT /api/admins/me/password
+const changeOwnAdminPassword = async (req, res) => {
+    try {
+        const { newPassword } = req.body || {};
+        if (typeof newPassword !== 'string' || !newPassword) {
+            return res.status(400).json({ success: false, message: 'New password is required' });
+        }
+
+        const pwErr = validateStrongPassword(newPassword);
+        if (pwErr) {
+            return res.status(400).json({ success: false, message: pwErr });
+        }
+
+        const admin = await User.findOne({ _id: req.user._id, role: 'admin', isActive: true });
+        if (!admin) {
+            return res.status(404).json({ success: false, message: 'Admin account not found' });
+        }
+
+        admin.password = newPassword;
+        admin.mustChangePassword = false;
+        admin.passwordChangedAt = new Date();
+        admin.failedLoginAttempts = 0;
+        admin.lockUntil = null;
+        admin.tokenVersion = (admin.tokenVersion ?? 0) + 1;
+        await admin.save();
+
+        await RefreshToken.updateMany(
+            { user: admin._id, revokedAt: null },
+            { revokedAt: new Date() }
+        );
+
+        console.info('[Password Audit]', JSON.stringify({
+            action: 'adminDirectPasswordChange',
+            byAdminId: admin._id,
+            targetUserId: admin._id,
+            role: 'admin'
+        }));
+
+        const { csrfToken } = await createSessionAndSetCookies(req, res, admin);
+        res.json({
+            success: true,
+            message: 'Password updated successfully',
+            csrfToken,
+            user: formatUserResponse(admin)
+        });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Failed to update admin password' });
+    }
+};
+
 module.exports = {
     getAllAdmins,
     createAdmin,
     resetAdminCredentials,
+    changeOwnAdminPassword,
     toggleAdminStatus,
     deleteAdmin,
     getAllUsers,

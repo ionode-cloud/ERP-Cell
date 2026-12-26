@@ -94,7 +94,8 @@ function formatUserResponse(user) {
         role: user.role,
         loginId: user.loginId,
         refId: user.refId,
-        mfaEnabled: Boolean(user.mfaEnabled)
+        mfaEnabled: Boolean(user.mfaEnabled),
+        mustChangePassword: Boolean(user.mustChangePassword)
     };
 }
 
@@ -628,6 +629,8 @@ const resetPassword = async (req, res) => {
         }
 
         user.password = req.body.password;
+        user.mustChangePassword = false;
+        user.passwordChangedAt = new Date();
         user.resetPasswordToken = undefined;
         user.resetPasswordExpire = undefined;
         user.failedLoginAttempts = 0;
@@ -639,6 +642,12 @@ const resetPassword = async (req, res) => {
             { user: user._id, revokedAt: null },
             { revokedAt: new Date() }
         );
+
+        console.info('[Password Audit]', JSON.stringify({
+            action: 'resetPasswordEmailToken',
+            userId: user._id,
+            role: user.role
+        }));
 
         res.json({ success: true, message: 'Password reset successful' });
     } catch (error) {
@@ -676,6 +685,8 @@ const changePassword = async (req, res) => {
         }
 
         user.password = newPassword;
+        user.mustChangePassword = false;
+        user.passwordChangedAt = new Date();
         user.failedLoginAttempts = 0;
         user.lockUntil = null;
         user.tokenVersion = (user.tokenVersion ?? 0) + 1;
@@ -686,8 +697,14 @@ const changePassword = async (req, res) => {
             { revokedAt: new Date() }
         );
 
+        console.info('[Password Audit]', JSON.stringify({
+            action: 'changePassword',
+            userId: user._id,
+            role: user.role
+        }));
+
         const { csrfToken } = await createSessionAndSetCookies(req, res, user);
-        res.json({ success: true, message: 'Password updated successfully', csrfToken });
+        res.json({ success: true, message: 'Password updated successfully', csrfToken, user: formatUserResponse(user) });
     } catch (error) {
         console.error(`[ERROR] Change password failure: ${error.message}`);
         res.status(500).json({ success: false, message: 'Failed to update password' });
@@ -707,5 +724,7 @@ module.exports = {
     getSession,
     forgotPassword,
     resetPassword,
-    changePassword
+    changePassword,
+    createSessionAndSetCookies,
+    formatUserResponse
 };

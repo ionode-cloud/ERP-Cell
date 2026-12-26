@@ -1,5 +1,5 @@
 import BookStackLoader from '../../components/BookStackLoader';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import api from '../../api/axios';
 import toast from 'react-hot-toast';
 import { Search, Plus, X, Bell, AlertTriangle, IndianRupee, CheckCircle, CreditCard, Users } from 'lucide-react';
@@ -28,14 +28,14 @@ export default function Fees() {
     const [alertResult, setAlertResult] = useState(null);
     const [alerting, setAlerting] = useState(false);
 
-    const fetchFees = async () => {
+    const fetchFees = useCallback(async () => {
         try {
             const params = filterBranch ? `?branch=${filterBranch}` : '';
             const res = await api.get(`/fees${params}`);
             setFees(res.data.data || []);
         } catch { toast.error('Failed to load fees'); }
         finally { setLoading(false); }
-    };
+    }, [filterBranch]);
 
     const fetchBranches = async () => {
         try { const res = await api.get('/branches'); setBranches(res.data.data || []); }
@@ -43,7 +43,7 @@ export default function Fees() {
     };
 
     useEffect(() => { fetchBranches(); }, []);
-    useEffect(() => { setLoading(true); fetchFees(); }, [filterBranch]);
+    useEffect(() => { setLoading(true); fetchFees(); }, [fetchFees]);
 
     // ── Apply Branch Fee ──
     const handleBranchPayment = async (e) => {

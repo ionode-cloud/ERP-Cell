@@ -5386,3 +5386,362 @@ iframe {
     grid-template-columns: 1fr;
   }
 }
+
+/* ─── Timetable-Driven Teacher Create Class & Attendance ─── */
+.tt-class-manager {
+  display: flex;
+  flex-direction: column;
+  gap: .75rem;
+}
+
+.tt-schedule-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  flex-wrap: wrap;
+}
+
+.tt-schedule-meta {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  flex-wrap: wrap;
+}
+
+.tt-empty-card {
+  text-align: center;
+  padding: 2.25rem 1.25rem;
+}
+
+.tt-empty-card h3 {
+  margin: 0 0 .35rem;
+  font-size: 1.05rem;
+  color: var(--text, #0f172a);
+}
+
+.tt-class-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 1rem;
+}
+
+.tt-class-card {
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 14px;
+  padding: 1.1rem 1.2rem;
+  display: flex;
+  flex-direction: column;
+  gap: .75rem;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, .04);
+  cursor: pointer;
+  transition: transform .15s ease, box-shadow .2s ease, border-color .2s ease;
+}
+
+.tt-class-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, .08);
+  border-color: #93c5fd;
+}
+
+.tt-class-card-done {
+  opacity: .9;
+  background: #f8fafc;
+}
+
+.tt-class-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .5rem;
+}
+
+.tt-class-subject {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 700;
+  color: var(--text, #0f172a);
+  line-height: 1.3;
+}
+
+.tt-class-details {
+  display: flex;
+  flex-direction: column;
+  gap: .4rem;
+  font-size: .82rem;
+  color: var(--text-muted, #475569);
+}
+
+.tt-class-details > div {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+}
+
+.tt-class-card-footer {
+  margin-top: auto;
+  padding-top: .5rem;
+}
+
+.tt-attendance-modal {
+  max-width: 780px;
+  width: 95vw;
+}
+
+.tt-roster-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  flex-wrap: wrap;
+  margin-bottom: .85rem;
+}
+
+.tt-summary-chips {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  flex-wrap: wrap;
+}
+
+.tt-att-btn-group {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+  flex-wrap: nowrap;
+}
+
+.tt-att-pill-btn {
+  padding: .3rem .65rem;
+  font-size: .75rem;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  cursor: pointer;
+  transition: all .15s ease;
+  white-space: nowrap;
+}
+
+.tt-att-pill-btn:disabled {
+  opacity: .75;
+  cursor: default;
+}
+
+@media (max-width: 640px) {
+  .tt-class-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .tt-att-btn-group {
+    flex-wrap: wrap;
+  }
+}
+
+/* ── Student My Fees & My Attendance Enhancements ── */
+.my-fees-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.1rem;
+  margin-bottom: 1.25rem;
+}
+
+.my-fee-kpi {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1.25rem 1.35rem;
+  border-radius: 14px;
+  color: #ffffff;
+  overflow: hidden;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, .1);
+  transition: transform .18s ease, box-shadow .18s ease;
+}
+
+.my-fee-kpi:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, .14);
+}
+
+.my-fee-kpi--total {
+  background: linear-gradient(135deg, #00b4eb 0%, #0284c7 100%);
+}
+
+.my-fee-kpi--paid {
+  background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+}
+
+.my-fee-kpi--due {
+  background: linear-gradient(135deg, #ef5b4f 0%, #dc2626 100%);
+}
+
+.my-fee-kpi--settled {
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+}
+
+.my-fee-kpi-title {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  font-size: .85rem;
+  font-weight: 600;
+  opacity: .95;
+  margin-bottom: .35rem;
+}
+
+.my-fee-kpi-amount {
+  font-size: 1.65rem;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.my-fee-kpi-sub {
+  font-size: .76rem;
+  opacity: .9;
+  margin-top: .35rem;
+}
+
+.my-fee-kpi-watermark {
+  font-size: 3.4rem;
+  font-weight: 800;
+  line-height: 1;
+  color: rgba(255, 255, 255, .2);
+  user-select: none;
+  flex-shrink: 0;
+  margin-left: .5rem;
+}
+
+.my-fee-structure-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: .75rem;
+  margin-top: .75rem;
+}
+
+.my-fee-struct-item {
+  padding: .75rem .9rem;
+  border-radius: 10px;
+  background: var(--bg-soft, #f8fafc);
+  border: 1px solid var(--border);
+}
+
+.my-fee-struct-label {
+  font-size: .74rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.my-fee-struct-val {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text);
+  margin-top: .2rem;
+}
+
+.my-filter-pills {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  flex-wrap: wrap;
+}
+
+.my-filter-pill {
+  padding: .35rem .85rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface, #fff);
+  color: var(--text-muted);
+  font-size: .78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all .15s ease;
+}
+
+.my-filter-pill.active {
+  background: var(--primary, #4f46e5);
+  border-color: var(--primary, #4f46e5);
+  color: #ffffff;
+}
+
+.my-att-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: .95rem;
+  margin-bottom: 1.25rem;
+}
+
+.my-att-subjects-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: .85rem;
+}
+
+.my-att-subject-card {
+  text-align: left;
+  width: 100%;
+  padding: .95rem 1rem;
+  border-radius: 12px;
+  background: var(--bg-soft, #f8fafc);
+  border: 1.5px solid var(--border);
+  cursor: pointer;
+  transition: border-color .15s ease, box-shadow .15s ease, background .15s ease;
+}
+
+.my-att-subject-card:hover {
+  border-color: #93c5fd;
+  background: #ffffff;
+}
+
+.my-att-subject-card.active {
+  border-color: var(--primary, #4f46e5);
+  background: #eef2ff;
+  box-shadow: 0 4px 12px rgba(79, 70, 229, .12);
+}
+
+.my-att-subject-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  margin-bottom: .5rem;
+}
+
+.my-att-subject-name {
+  font-weight: 700;
+  font-size: .9rem;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 1024px) {
+  .my-att-stats-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  .my-fees-summary-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .my-att-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 420px) {
+  .my-att-stats-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .my-fee-kpi-amount {
+    font-size: 1.4rem;
+  }
+
+  .my-fee-kpi-watermark {
+    font-size: 2.6rem;
+  }
+}

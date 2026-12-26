@@ -4,6 +4,7 @@ const {
     getAllAdmins,
     createAdmin,
     resetAdminCredentials,
+    changeOwnAdminPassword,
     toggleAdminStatus,
     deleteAdmin,
     getAllUsers,
@@ -16,6 +17,7 @@ const { authLimiter } = require('../middleware/securityMiddleware');
 
 router.use(protect, allowRoles('admin'));
 
+router.put('/me/password', authLimiter, changeOwnAdminPassword);
 router.get('/users', getAllUsers);
 router.post('/users/:id/reset-password', authLimiter, resetUserPassword);
 router.delete('/users/:id', deleteUser);

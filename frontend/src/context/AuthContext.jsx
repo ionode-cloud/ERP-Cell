@@ -1,7 +1,6 @@
-import { createContext, useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import api, { clearSecurityState } from '../api/axios';
-
-export const AuthContext = createContext(null);
+import { AuthContext } from './authContextInstance';
 
 export function AuthProvider({ children }) {
     const [user, setUser] = useState(null);
@@ -67,8 +66,12 @@ export function AuthProvider({ children }) {
         }
     };
 
+    const updateUser = (nextUser) => {
+        if (nextUser) setUser(nextUser);
+    };
+
     return (
-        <AuthContext.Provider value={{ user, loading, login, verifyMfa, logout, refreshUser }}>
+        <AuthContext.Provider value={{ user, loading, login, verifyMfa, logout, refreshUser, updateUser }}>
             {children}
         </AuthContext.Provider>
     );

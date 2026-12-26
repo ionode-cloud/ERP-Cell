@@ -26,7 +26,7 @@ const teacherNav = [
     { to: '/notice-board', icon: Megaphone, label: 'Notice Board' },
     { to: '/teacher-timetable', icon: CalendarDays, label: 'Timetable' },
     { to: '/teacher-quizzes', icon: FileQuestion, label: 'Online Quiz' },
-    { to: '/create-class', icon: PenLine, label: 'Create Class' },
+    { to: '/create-class', icon: PenLine, label: 'Today Class' },
     { to: '/marks', icon: Award, label: 'Marks' },
     { to: '/students', icon: GraduationCap, label: 'Students' },
     { to: '/attendance', icon: ClipboardCheck, label: 'Attendance' },
@@ -171,7 +171,8 @@ export default function Layout() {
                 )}
 
                 <nav className="sidebar-nav">
-                    {navItems.map(({ to, icon: Icon, label }) => {
+                    {navItems.map(({ to, icon, label }) => {
+                        const NavIcon = icon;
                         const showBlink = to === '/notice-board' && user?.role && user.role !== 'admin' && unreadNotices > 0;
                         return (
                             <NavLink
@@ -180,7 +181,7 @@ export default function Layout() {
                                 onClick={() => setOpenPath(null)}
                                 className={({ isActive }) => `nav-link ${isActive ? 'nav-link-active' : ''}`}
                             >
-                                <Icon size={20} className="nav-link-icon" />
+                                <NavIcon size={20} className="nav-link-icon" />
                                 {(open || mobileOpen) && <span className="nav-link-label">{label}</span>}
                                 {showBlink && (
                                     (open || mobileOpen)

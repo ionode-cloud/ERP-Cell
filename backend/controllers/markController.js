@@ -4,6 +4,13 @@ const Student = require('../models/Student');
 const { isValidObjectId } = require('../utils/security');
 
 const VALID_EXAM_TYPES = new Set(['Assignment', 'Mid-Term', 'Final', 'Quiz', 'Practical', 'Other']);
+const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
+
+function isWithinMarkEditWindow(mark) {
+    const baseTime = mark?.createdAt || mark?.date;
+    const baseMs = baseTime ? new Date(baseTime).getTime() : 0;
+    return Boolean(baseMs && !Number.isNaN(baseMs) && (Date.now() - baseMs) <= TWENTY_FOUR_HOURS_MS);
+}
 
 // @desc  Record marks for a student (teacher: own branch only, admin: any)
 // @route POST /api/marks
@@ -122,6 +129,19 @@ const recordMarksBulk = async (req, res) => {
         }
 
         const cleanSubject = subject.trim().slice(0, 120);
+        const existingDocs = await Mark.find({
+            student: { $in: studentIds },
+            subject: cleanSubject,
+            examType: safeExamType,
+            date: parsedDate
+        }).select('_id createdAt date quiz');
+        if (existingDocs.some((d) => d.quiz)) {
+            return res.status(400).json({ success: false, message: 'Online quiz marks cannot be overwritten via bulk marks entry' });
+        }
+        if (teacher && existingDocs.some((d) => !isWithinMarkEditWindow(d))) {
+            return res.status(403).json({ success: false, message: 'Marks history can only be edited within 24 hours of submission' });
+        }
+
         const results = await Promise.all(records.map(async (r) => {
             const stu = studentMap.get(String(r.studentId));
             return Mark.findOneAndUpdate(
@@ -173,7 +193,18 @@ const getBranchMarks = async (req, res) => {
         const marks = await Mark.find(query)
             .populate('student', 'name rollNo semester')
             .sort({ date: -1 });
-        res.json({ success: true, data: marks });
+        const enriched = marks.map((m) => {
+            const obj = typeof m.toObject === 'function' ? m.toObject() : { ...m };
+            const baseTime = obj.createdAt || obj.date;
+            const baseMs = baseTime ? new Date(baseTime).getTime() : 0;
+            const canEdit = req.user.role !== 'teacher' || isWithinMarkEditWindow(obj);
+            return {
+                ...obj,
+                canEdit,
+                editExpiresAt: baseMs && !Number.isNaN(baseMs) ? new Date(baseMs + TWENTY_FOUR_HOURS_MS).toISOString() : null
+            };
+        });
+        res.json({ success: true, data: enriched });
     } catch (error) {
         res.status(500).json({ success: false, message: 'Failed to retrieve branch marks' });
     }
@@ -200,4 +231,119 @@ const getMyMarks = async (req, res) => {
     }
 };
 
-module.exports = { recordMark, recordMarksBulk, getBranchMarks, getMyMarks };
+// @desc  Update an existing mark record (teacher: own branch only, admin: any; blocks quiz-linked marks)
+// @route PUT /api/marks/:id
+const updateMark = async (req, res) => {
+    try {
+        if (!isValidObjectId(req.params.id)) {
+            return res.status(400).json({ success: false, message: 'Invalid mark ID' });
+        }
+
+        const existing = await Mark.findById(req.params.id);
+        if (!existing) {
+            return res.status(404).json({ success: false, message: 'Mark record not found' });
+        }
+        if (existing.quiz) {
+            return res.status(400).json({ success: false, message: 'Online quiz marks cannot be manually edited here' });
+        }
+
+        if (req.user.role === 'teacher') {
+            const teacher = await Teacher.findOne({ userId: req.user._id, isActive: true }).select('branch');
+            if (!teacher || !teacher.branch.equals(existing.branch)) {
+                return res.status(403).json({ success: false, message: 'Access denied for mark outside your branch' });
+            }
+            if (!isWithinMarkEditWindow(existing)) {
+                return res.status(403).json({
+                    success: false,
+                    message: 'Marks history can only be edited within 24 hours of submission'
+                });
+            }
+        }
+
+        const { marks, maxMarks, examType, subject, date, remarks } = req.body;
+        const updates = {};
+
+        const nextMax = maxMarks !== undefined ? Number(maxMarks) : existing.maxMarks;
+        if (!Number.isFinite(nextMax) || nextMax <= 0 || nextMax > 1000) {
+            return res.status(400).json({ success: false, message: 'maxMarks must be between 1 and 1000' });
+        }
+        if (maxMarks !== undefined) updates.maxMarks = nextMax;
+
+        const nextMarks = marks !== undefined ? Number(marks) : existing.marks;
+        if (!Number.isFinite(nextMarks) || nextMarks < 0 || nextMarks > nextMax) {
+            return res.status(400).json({ success: false, message: `marks must be between 0 and ${nextMax}` });
+        }
+        if (marks !== undefined) updates.marks = nextMarks;
+
+        if (examType !== undefined) {
+            if (!VALID_EXAM_TYPES.has(examType)) {
+                return res.status(400).json({ success: false, message: 'Invalid examType' });
+            }
+            updates.examType = examType;
+        }
+        if (subject !== undefined) {
+            if (typeof subject !== 'string' || !subject.trim()) {
+                return res.status(400).json({ success: false, message: 'Subject cannot be empty' });
+            }
+            updates.subject = subject.trim().slice(0, 120);
+        }
+        if (date !== undefined) {
+            const parsedDate = new Date(date);
+            if (Number.isNaN(parsedDate.getTime())) {
+                return res.status(400).json({ success: false, message: 'Invalid date' });
+            }
+            updates.date = parsedDate;
+        }
+        if (remarks !== undefined) {
+            updates.remarks = typeof remarks === 'string' ? remarks.trim().slice(0, 500) : '';
+        }
+
+        const updated = await Mark.findByIdAndUpdate(
+            req.params.id,
+            { $set: updates },
+            { new: true, runValidators: true }
+        ).populate('student', 'name rollNo semester');
+
+        res.json({ success: true, data: updated, message: 'Mark updated successfully' });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Failed to update mark record' });
+    }
+};
+
+// @desc  Delete a mark record (teacher: own branch only, admin: any; blocks quiz-linked marks)
+// @route DELETE /api/marks/:id
+const deleteMark = async (req, res) => {
+    try {
+        if (!isValidObjectId(req.params.id)) {
+            return res.status(400).json({ success: false, message: 'Invalid mark ID' });
+        }
+
+        const existing = await Mark.findById(req.params.id);
+        if (!existing) {
+            return res.status(404).json({ success: false, message: 'Mark record not found' });
+        }
+        if (existing.quiz) {
+            return res.status(400).json({ success: false, message: 'Online quiz marks cannot be deleted directly' });
+        }
+
+        if (req.user.role === 'teacher') {
+            const teacher = await Teacher.findOne({ userId: req.user._id, isActive: true }).select('branch');
+            if (!teacher || !teacher.branch.equals(existing.branch)) {
+                return res.status(403).json({ success: false, message: 'Access denied for mark outside your branch' });
+            }
+            if (!isWithinMarkEditWindow(existing)) {
+                return res.status(403).json({
+                    success: false,
+                    message: 'Marks history can only be deleted within 24 hours of submission'
+                });
+            }
+        }
+
+        await Mark.findByIdAndDelete(req.params.id);
+        res.json({ success: true, message: 'Mark record deleted successfully' });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Failed to delete mark record' });
+    }
+};
+
+module.exports = { recordMark, recordMarksBulk, getBranchMarks, getMyMarks, updateMark, deleteMark };
